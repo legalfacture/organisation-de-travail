@@ -213,7 +213,7 @@ const CATS={mobbuy:['Mobbuy','#22e4ff'],elec:['MET Power Elec','#ffb13d'],sport:
 const STAT={todo:'À faire',doing:'En cours',done:'Fait',later:'Reporté'};
 const TITLES={aujourdhui:'Aujourd’hui',semaine:'Ma semaine','a-planifier':'À planifier',reglages:'Réglages'};
 const DAY_START='08:00',DAY_END='22:30',LAUNCH='2026-12-31';
-const S={voiceOn:(()=>{try{return localStorage.getItem('odt-voice')!=='0'}catch(e){return true}})(),profile:null,cache:new Map(),session:null,sb:null,db:null,uid:null,col:null,tasks:new Map(),weeks:new Map(),diagDoc:null,loaded:false,lastSync:null,err:null,sample:null,dict:null,dl:null,desk:null,deskState:null,view:'aujourdhui',weekRef:null,pending:null,busy:false,dirty:false,diag:{}};
+const S={hist:(()=>{try{return JSON.parse(localStorage.getItem('odt-hist')||'[]')}catch(e){return []}})(),voiceOn:(()=>{try{return localStorage.getItem('odt-voice')!=='0'}catch(e){return true}})(),profile:null,cache:new Map(),session:null,sb:null,db:null,uid:null,col:null,tasks:new Map(),weeks:new Map(),diagDoc:null,loaded:false,lastSync:null,err:null,sample:null,dict:null,dl:null,desk:null,deskState:null,view:'aujourdhui',weekRef:null,pending:null,busy:false,dirty:false,diag:{}};
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ico=n=>`<svg><use href="#i-${n}"/></svg>`;
@@ -229,7 +229,7 @@ const fDay=s=>new Date(s+'T12:00:00').toLocaleDateString('fr-FR',{weekday:'short
 const fLong=s=>new Date(s+'T12:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
 const fDur=m=>m<60?m+' min':Math.floor(m/60)+' h'+(m%60?String(m%60).padStart(2,'0'):'');
 const SB_URL='https://wdtldvtyhpkvllqkyxuf.supabase.co';let SB_KEY=null;
-const MODEL='claude-sonnet-5-5',BUDGET_USD=20,PRICE_IN=3,PRICE_OUT=15; // tarifs prudents (estimation haute) pour le compteur
+const MODEL='claude-opus-5-5',BUDGET_USD=20,PRICE_IN=4,PRICE_OUT=20; // tarifs prudents (estimation haute) pour le compteur
 const LS={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}}};
 const getKey=()=>LS.get('odt-claude-key');
 document.addEventListener('change',e=>{if(e.target&&e.target.id==='voice-on'){S.voiceOn=e.target.checked;LS.set('odt-voice',S.voiceOn?'1':'0');if(S.voiceOn)speak('La voix est activée.')}});
@@ -400,6 +400,7 @@ function vSettings(){
   const dd=S.diagDoc,sp=spent(),u=S.cache.get(monthKey())||{},key=getKey();
   return `<h2>Mon compte</h2><ul class="group">
   <li><span>Connecté</span><span class="st-wait">${esc(S.session?.user?.email||'')}</span></li>
+  <li><span>Modèle IA</span><span class="st-wait">Opus 5.5</span></li>
   <li><span>Synchro</span>${S.lastSync?`<span class="st-ok">${esc(S.lastSync.toLocaleTimeString('fr-FR'))}</span>`:'<span class="st-wait">en attente</span>'}</li>
   <li><span>Test iPhone ↔ Mac</span><span>${st('write','Écrit','Échec')} <button class="btn sm" data-act="t-write">Tester</button></span></li>
   <li><span>Dernier test reçu</span><span class="st-wait">${dd?esc(dd.from)+' · '+esc(new Date(dd.at).toLocaleTimeString('fr-FR')):'aucun'}</span></li>
@@ -518,7 +519,8 @@ async function ask(text,convo){
   const goals={[wk]:S.weeks.get('w_'+wk)?.goals||[],[nwk]:S.weeks.get('w_'+nwk)?.goals||[]};
   const prompt=`Tu es l'assistant de planning personnel de Belka (français). Tu transformes ses consignes dictées en opérations sur son planning. Réponds UNIQUEMENT par un objet JSON valide, sans texte autour.
 
-Aujourd'hui : ${fLong(t0)} (${t0}), il est ${fromM(nowM())}. Semaine ISO en cours : ${wk} (lundi ${monday(t0)}). Semaine suivante : ${nwk}.
+Aujourd'hui : ${fLong(t0)} (${t0}), il est ${fromM(nowM())}.
+Calendrier exact (utilise-le pour « demain », « mardi », « la semaine prochaine »…) : ${[...Array(14)].map((_,i)=>{const d=addD(t0,i);return (i===0?'aujourd’hui ':i===1?'demain ':'')+fLong(d)+' = '+d}).join(' ; ')}. Semaine ISO en cours : ${wk} (lundi ${monday(t0)}). Semaine suivante : ${nwk}.
 
 Contexte de Belka :
 - Mobbuy = priorité absolue (≈ 90 % du temps pro), sortie visée avant le 31/12. MET Power Elec = interventions électriques ponctuelles (≈ 10 %).
@@ -563,7 +565,10 @@ Objectifs (JSON) : ${JSON.stringify(goals)}
 
 Fiche profil de Belka : """${(S.profile?.text||"(vide)").slice(0,6000)}"""
 
-${convo?`Demande initiale de Belka : """${convo.text.slice(0,4000)}"""
+${S.hist.length?`Derniers échanges avec Belka (pour le contexte, déjà traités) :
+${S.hist.map(x=>"- Belka : "+x.q.slice(0,600)+"\n  Toi : "+x.r.slice(0,400)).join("\n")}
+
+`:""}${convo?`Demande initiale de Belka : """${convo.text.slice(0,4000)}"""
 
 Ta proposition précédente (pas encore validée) : ${JSON.stringify({reponse:convo.reponse,ops:convo.ops}).slice(0,20000)}
 
@@ -591,8 +596,8 @@ async function runAsk(text,convo){
   if(S.busy)return;
   try{if(S.voiceOn&&window.speechSynthesis){speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(''))}}catch(e){}
   S.busy=true;$('#q').blur();
-  if(convo){const b=$('#fix-box');if(b)b.innerHTML='<p class="note">Je corrige la proposition…</p>'}else openSheet('<h3>Je lis tes consignes…</h3><p class="note">Quelques secondes.</p>');
-  try{const r=await ask(text,convo);S.convo={text:convo?convo.text+' / Correction : '+text:text,reponse:r.reponse,ops:r.ops};if(!convo){$('#q').value='';q.style.height=''}showProposal(r.reponse,r.ops,true)}
+  if(convo){const b=$('#fix-box');if(b)b.innerHTML='<p class="note">Je corrige la proposition…</p>'}else openSheet('<h3>Je réfléchis…</h3><p class="note">10 à 30 secondes : je lis ton planning et ta fiche.</p>');
+  try{const r=await ask(text,convo);S.convo={text:convo?convo.text+' / Correction : '+text:text,reponse:r.reponse,ops:r.ops};S.hist.push({q:text,r:r.reponse||''});S.hist=S.hist.slice(-6);LS.set('odt-hist',JSON.stringify(S.hist));if(!convo){$('#q').value='';q.style.height=''}showProposal(r.reponse,r.ops,true)}
   catch(err){const c=err&&err.code;openSheet(`<h3>Pas de réponse</h3><p class="lead">${c==='parse'?'Ta demande était très longue et la réponse s’est coupée. Renvoie-la en deux morceaux.':c==='budget'?'Budget IA de 20 $ atteint ce mois-ci : utilise le mode Rapide.':c==='authentication_error'?'Clé Claude refusée : vérifie-la dans Réglages.':c==='billing_error'||c==='permission_error'?'Compte Claude sans crédit ou limite atteinte (console.anthropic.com).':c==='rate_limit_error'||c==='overloaded_error'?'Claude est occupé, réessaie dans une minute.':'L’assistant n’a pas pu répondre ('+esc(c||err.message||'erreur')+'). Vérifie ta connexion.'}</p><div class="btns"><button class="btn dark" data-act="cancel">Fermer</button></div>`)}
   finally{S.busy=false}}
 const q=$('#q');q.addEventListener('input',()=>{q.style.height='auto';q.style.height=Math.min(q.scrollHeight,150)+'px'});
