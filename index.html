@@ -438,10 +438,20 @@ function describe(op){
   if(op.op==='goals')return `<span class="tag goal">Objectifs</span> ${op.goals.map(g=>esc(g.text??g)).join(' · ')}`;
   return ''}
 function speak(t){if(!S.voiceOn||!t||!window.speechSynthesis)return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='fr-FR';const v=speechSynthesis.getVoices().find(v=>/^fr/i.test(v.lang));if(v)u.voice=v;u.rate=1.05;speechSynthesis.speak(u)}catch(e){}}
-function showProposal(reponse,ops){
+function overlaps(ops){
+  const m=new Map();for(const t of S.tasks.values())m.set(t.id,{...t});
+  let k=0;for(const o of ops.flatMap(o=>o.op==='repeat'?(o.dates||[]).map(d=>({op:'add',task:{...o.task,date:d}})):[o])){
+    if(o.op==='add')m.set('new'+(k++),clean({dur:30,status:'todo',...o.task},{}));else if(o.op==='update'&&m.has(o.id))m.set(o.id,clean(o.set,m.get(o.id)));else if(o.op==='delete')m.delete(o.id)}
+  const byDay={};for(const t of m.values())if(t.date&&t.start&&t.status!=='done'&&t.status!=='later')(byDay[t.date]=byDay[t.date]||[]).push(t);
+  const out=[];for(const d of Object.keys(byDay).sort()){const a=byDay[d].sort((x,y)=>toM(x.start)-toM(y.start));
+    for(let i=1;i<a.length;i++){const p=a[i-1];if(toM(a[i].start)<toM(p.start)+(p.dur||30))out.push(`${fDay(d)} : « ${p.title} » (${p.start}, ${fDur(p.dur||30)}) chevauche « ${a[i].title} » (${a[i].start})`)}}
+  return out}
+function showProposal(reponse,ops,fromAI){
   if(!reponse&&!ops.length)reponse='Je n’ai pas compris ce que je dois faire. Reformule, par exemple : « ajoute… », « décale… », « c’est fait… », ou pose ta question.';
   S.pending=ops;speak(reponse);
-  openSheet(`<h3>${ops.length?'Je propose':'Réponse'}</h3><p class="lead">${esc(reponse||'')}</p>${ops.length?`<ul class="prop">${ops.map(o=>`<li>${describe(o)}</li>`).join('')}</ul><div class="btns"><button class="btn" data-act="cancel">Annuler</button><button class="btn dark" data-act="ok">Valider (${ops.length})</button></div>`:'<div class="btns"><button class="btn dark" data-act="cancel">Fermer</button></div>'}`)}
+  const ov=ops.length?overlaps(ops):[];
+  const fix=fromAI?'<button class="btn" data-act="fix">Corriger</button>':'';
+  openSheet(`<h3>${ops.length?'Je propose':'Réponse'}</h3><p class="lead">${esc(reponse||'')}</p>${ov.length?`<div class="card" style="border:1px solid var(--red);margin:10px 0"><b class="late">${ov.length} chevauchement(s)</b><br>${ov.slice(0,6).map(esc).join('<br>')}${ov.length>6?'<br>…':''}<br><span class="note">Touche « Corriger » et dis par exemple : « décale les collations après la salle ».</span></div>`:''}${ops.length?`<ul class="prop">${ops.map(o=>`<li>${describe(o)}</li>`).join('')}</ul><div class="btns"><button class="btn" data-act="cancel">Annuler</button>${fix}<button class="btn dark" data-act="ok">Valider (${ops.length})</button></div>`:`<div class="btns">${fix}<button class="btn dark" data-act="cancel">Fermer</button></div>`}`)}
 
 function editor(t,nodate){
   const x=t||{title:'',date:nodate?null:today(),start:null,dur:30,pri:2,cat:'mobbuy',status:'todo',quick:false};
@@ -477,7 +487,7 @@ function planInterv(title,date,start,dur){
   showProposal(`Intervention ajoutée en P1. ${moved} tâche(s) décalée(s), ${tom} reportée(s) à demain.`,ops)}
 
 /* ---------- Assistant ---------- */
-async function ask(text){
+async function ask(text,convo){
   const t0=today(),wk=isoWeek(t0),nwk=isoWeek(addD(t0,7));
   const ctx=[...S.tasks.values()].filter(t=>!t.date||(t.date>=addD(t0,-3)&&t.date<=addD(t0,28))).filter(t=>t.status!=='done'||t.date===t0)
     .map(t=>({id:t.id,title:t.title,date:t.date,start:t.start,dur:t.dur,pri:t.pri,cat:t.cat,status:t.status,quick:!!t.quick}));
@@ -493,6 +503,9 @@ Contexte de Belka :
 - Créneaux de concentration Mobbuy : blocs de 90 à 120 min, de préférence le matin et en début d'après-midi.
 - Tâches courtes (≤ 10 min, faisables pendant que Claude Code travaille) : quick=true, sans horaire sauf demande.
 - Repas à préserver si tu organises une journée : 12:30–13:30 et 19:30–20:30.
+- AUCUN CHEVAUCHEMENT : avant de répondre, vérifie jour par jour que chaque tâche avec horaire (existantes + nouvelles) ne recouvre aucune autre (début + durée). Si deux tâches se chevauchent, décale la moins importante juste après (ex. salle 9:00–10:15 → collation à 10:20, pas à 10:00). Les repas se calent autour de la salle : collation 1 h avant ou juste après.
+- Durées par défaut si Belka n'en donne pas : collation 10 min, petit-déjeuner 20 min, déjeuner et dîner 30 min, salle 75 min, courses 60 min, démarche (coiffeur, passeport) 45 min. Si Belka donne une durée (« 15 minutes », « vite fait »), elle prime.
+- Mobbuy (y compris « ranger l'application », « les parcours », le code, les tests) = son TRAVAIL : une tâche de travail a toujours un horaire, dans un créneau libre entre 9:00–12:30 ou 14:00–19:00, en blocs de 90 à 120 min sauf durée donnée. Ne laisse pas une tâche de travail sans heure.
 
 Règles :
 - Belka DICTE à l'oral : hésitations, répétitions, « du coup », « en gros », « tu vois », phrases qui se corrigent, mots mal transcrits par la dictée. Ne t'arrête jamais à la forme : retrouve l'intention de chaque morceau. Si un détail manque (heure, jour), choisis le plus logique d'après sa fiche profil et dis-le dans "reponse" ; ne bloque pas toute la demande pour un détail.
@@ -524,7 +537,12 @@ Objectifs (JSON) : ${JSON.stringify(goals)}
 
 Fiche profil de Belka : """${(S.profile?.text||"(vide)").slice(0,6000)}"""
 
-Consignes de Belka : """${text.slice(0,4000)}"""`;
+${convo?`Demande initiale de Belka : """${convo.text.slice(0,4000)}"""
+
+Ta proposition précédente (pas encore validée) : ${JSON.stringify({reponse:convo.reponse,ops:convo.ops}).slice(0,20000)}
+
+CORRECTION de Belka sur cette proposition : """${text.slice(0,4000)}"""
+Renvoie la proposition COMPLÈTE corrigée (toutes les ops, pas seulement les changements), en gardant ce qu'il n'a pas contesté. Dans "reponse", dis en une ou deux phrases ce que tu as changé.`:`Consignes de Belka : """${text.slice(0,4000)}"""`}`;
   let out;
   {const txt=await callClaude(prompt,8000);const mm=txt.match(/\{[\s\S]*\}/);try{out=JSON.parse(mm?mm[0]:'{}')}catch(e){throw{code:'parse'}}}
   if(typeof out==='string'){const mm=out.match(/\{[\s\S]*\}/);out=JSON.parse(mm?mm[0]:'{}')}
@@ -544,7 +562,7 @@ $('#ask').addEventListener('submit',async e=>{e.preventDefault();
   if(spent()>=BUDGET_USD){S.ai=false;LS.set('mp-ai','0');setMode();return toast('Budget IA de 2 $ atteint ce mois-ci : mode Rapide jusqu’au 1er du mois.',6000)}
   try{if(S.voiceOn&&window.speechSynthesis){speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(''))}}catch(e){}
   S.busy=true;$('#q').blur();openSheet('<h3>Je lis tes consignes…</h3><p class="note">Quelques secondes.</p>');
-  try{const r=await ask(text);showProposal(r.reponse,r.ops)}
+  try{const convo=S.correcting?S.convo:null;const r=await ask(text,convo);S.convo={text:convo?convo.text+' / Correction : '+text:text,reponse:r.reponse,ops:r.ops};S.correcting=false;q.placeholder=S.ai?'Dis tout : ajoute, décale, organise…':q.placeholder;$('#q').value='';q.style.height='';showProposal(r.reponse,r.ops,true)}
   catch(err){const c=err&&err.code;openSheet(`<h3>Pas de réponse</h3><p class="lead">${c==='parse'?'Ta demande était très longue et la réponse s’est coupée. Renvoie-la en deux morceaux.':c==='budget'?'Budget IA de 2 $ atteint ce mois-ci : utilise le mode Rapide.':c==='authentication_error'?'Clé Claude refusée : vérifie-la dans Réglages.':c==='billing_error'||c==='permission_error'?'Compte Claude sans crédit ou limite atteinte (console.anthropic.com).':c==='rate_limit_error'||c==='overloaded_error'?'Claude est occupé, réessaie dans une minute.':'L’assistant n’a pas pu répondre ('+esc(c||err.message||'erreur')+'). Vérifie ta connexion.'}</p><div class="btns"><button class="btn dark" data-act="cancel">Fermer</button></div>`)}
   finally{S.busy=false}});
 const q=$('#q');q.addEventListener('input',()=>{q.style.height='auto';q.style.height=Math.min(q.scrollHeight,150)+'px'});
@@ -600,12 +618,13 @@ $('#imp').addEventListener('change',async e=>{const f=e.target.files[0];e.target
 /* ---------- Clics ---------- */
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act,id=b.dataset.id;
-  if(a==='cancel')return closeSheet();
+  if(a==='fix'){$('#sheet').classList.remove('open');S.correcting=true;S.ai=true;setMode();q.value='';q.placeholder='Dis ta correction (ex : collation à 10 h 30, 10 min)…';q.focus();return toast('Dicte ta correction, puis Envoyer',4000)}
+  if(a==='cancel'){S.convo=null;S.correcting=false;return closeSheet()}
   if(a==='cal')return calPropose(b.dataset.from,b.dataset.to);
   if(a==='cal-ok'){const acts=S.pendingCal||[];closeSheet();S.pendingCal=null;toast('Envoi vers Google Agenda…',8000);return calExec(acts)}
   if(a==='recale')return recale(+b.dataset.from,+b.dataset.delay);
   if(a==='advance'){const s=r5(nowM());return applyOps([{op:'update',id,set:{start:fromM(s),status:'doing'}}]).then(()=>toast('C’est parti'))}
-  if(a==='ok'){const ops=S.pending||[];closeSheet();const n=await applyOps(ops);toast(n+' changement(s) enregistré(s)');$('#q').value='';q.style.height='';return}
+  if(a==='ok'){const ops=S.pending||[];S.convo=null;S.correcting=false;closeSheet();const n=await applyOps(ops);toast(n+' changement(s) enregistré(s)');$('#q').value='';q.style.height='';return}
   if(a==='cycle'){const t=S.tasks.get(id);if(!t)return;const nx={todo:'doing',doing:'done',done:'todo',later:'doing'}[t.status]||'done';await applyOps([{op:'update',id,set:{status:nx}}]);return}
   if(a==='edit')return editor(S.tasks.get(id));
   if(a==='new')return editor(null,b.dataset.nodate);
