@@ -465,6 +465,7 @@ function editor(t,nodate){
   <label>État<select name="status">${Object.keys(STAT).map(k=>`<option value="${k}" ${x.status===k?'selected':''}>${esc(STAT[k])}</option>`).join('')}</select></label>
   <label class="full chkl"><input type="checkbox" name="quick" ${x.quick?'checked':''}> Tâche rapide (pendant Claude Code)</label>
   <input type="hidden" name="id" value="${esc(t?t.id:'')}"></form>
+  ${t&&/^claude\s*:/i.test(t.title)?`<div class="btns"><a class="btn dark" style="text-decoration:none;flex:1" target="_blank" rel="noopener" href="https://claude.ai/new?q=${encodeURIComponent('Tâche de mon planning Organisation de travail : '+t.title.replace(/^claude\s*:\s*/i,'')+(t.date?' (prévue le '+fDay(t.date)+')':'')+'. Fais-la, puis dis-moi quand c’est fait.')}">Donner à Claude</a></div>`:''}
   <div class="btns">${t?`<button type="button" class="btn" data-act="tomorrow" data-id="${esc(t.id)}">Demain</button><button type="button" class="btn warn" data-act="del" data-id="${esc(t.id)}">Supprimer</button>`:''}</div>
   <div class="btns"><button type="button" class="btn" data-act="cancel">Annuler</button><button class="btn dark" form="ed">Enregistrer</button></div>`)}
 
@@ -560,11 +561,15 @@ $('#ask').addEventListener('submit',async e=>{e.preventDefault();
   if(!S.ai){const tasks=localParse(text);return showProposal(tasks.length?`Mode Rapide (sans Claude) : ${tasks.length} tâche(s) comprise(s). Vérifie puis valide ; tu peux corriger chaque tâche après en la touchant.`:'Je n’ai rien compris. Sépare les tâches par des virgules.',tasks.map(t=>({op:'add',task:t})))}
   if(!getKey())return toast('Ajoute ta clé Claude dans Réglages, ou passe en mode Rapide.',5000);
   if(spent()>=BUDGET_USD){S.ai=false;LS.set('mp-ai','0');setMode();return toast('Budget IA de 2 $ atteint ce mois-ci : mode Rapide jusqu’au 1er du mois.',6000)}
+  return runAsk(text,null)});
+async function runAsk(text,convo){
+  if(S.busy)return;
   try{if(S.voiceOn&&window.speechSynthesis){speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(''))}}catch(e){}
-  S.busy=true;$('#q').blur();openSheet('<h3>Je lis tes consignes…</h3><p class="note">Quelques secondes.</p>');
-  try{const convo=S.correcting?S.convo:null;const r=await ask(text,convo);S.convo={text:convo?convo.text+' / Correction : '+text:text,reponse:r.reponse,ops:r.ops};S.correcting=false;q.placeholder=S.ai?'Dis tout : ajoute, décale, organise…':q.placeholder;$('#q').value='';q.style.height='';showProposal(r.reponse,r.ops,true)}
+  S.busy=true;$('#q').blur();
+  if(convo){const b=$('#fix-box');if(b)b.innerHTML='<p class="note">Je corrige la proposition…</p>'}else openSheet('<h3>Je lis tes consignes…</h3><p class="note">Quelques secondes.</p>');
+  try{const r=await ask(text,convo);S.convo={text:convo?convo.text+' / Correction : '+text:text,reponse:r.reponse,ops:r.ops};if(!convo){$('#q').value='';q.style.height=''}showProposal(r.reponse,r.ops,true)}
   catch(err){const c=err&&err.code;openSheet(`<h3>Pas de réponse</h3><p class="lead">${c==='parse'?'Ta demande était très longue et la réponse s’est coupée. Renvoie-la en deux morceaux.':c==='budget'?'Budget IA de 2 $ atteint ce mois-ci : utilise le mode Rapide.':c==='authentication_error'?'Clé Claude refusée : vérifie-la dans Réglages.':c==='billing_error'||c==='permission_error'?'Compte Claude sans crédit ou limite atteinte (console.anthropic.com).':c==='rate_limit_error'||c==='overloaded_error'?'Claude est occupé, réessaie dans une minute.':'L’assistant n’a pas pu répondre ('+esc(c||err.message||'erreur')+'). Vérifie ta connexion.'}</p><div class="btns"><button class="btn dark" data-act="cancel">Fermer</button></div>`)}
-  finally{S.busy=false}});
+  finally{S.busy=false}}
 const q=$('#q');q.addEventListener('input',()=>{q.style.height='auto';q.style.height=Math.min(q.scrollHeight,150)+'px'});
 q.addEventListener('paste',()=>setTimeout(()=>{if(q.value.trim()&&!S.busy){q.dispatchEvent(new Event('input'));$('#ask').requestSubmit()}},150));
 
@@ -618,7 +623,10 @@ $('#imp').addEventListener('change',async e=>{const f=e.target.files[0];e.target
 /* ---------- Clics ---------- */
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act,id=b.dataset.id;
-  if(a==='fix'){$('#sheet').classList.remove('open');S.correcting=true;S.ai=true;setMode();q.value='';q.placeholder='Dis ta correction (ex : collation à 10 h 30, 10 min)…';q.focus();return toast('Dicte ta correction, puis Envoyer',4000)}
+  if(a==='fix'){if($('#fix-box'))return $('#fix-q').focus();const box=document.createElement('div');box.id='fix-box';box.className='f';box.style.marginTop='12px';
+    box.innerHTML='<label class="full">Ta correction (la proposition reste en place)<textarea id="fix-q" rows="3" style="min-height:90px;padding:10px 12px;border-radius:12px;border:0;background:rgb(255 255 255/.1);font-size:17px;color:var(--ink)" placeholder="Ex : décale les collations après la salle, 10 minutes"></textarea></label><div class="btns full"><button class="btn dark" data-act="send-fix">Envoyer la correction</button></div>';
+    $('#panel').appendChild(box);box.scrollIntoView({block:'end'});$('#fix-q').focus();return}
+  if(a==='send-fix'){const t=($('#fix-q')?.value||'').trim();if(!t)return toast('Dicte ou écris ta correction');return runAsk(t,S.convo)}
   if(a==='cancel'){S.convo=null;S.correcting=false;return closeSheet()}
   if(a==='cal')return calPropose(b.dataset.from,b.dataset.to);
   if(a==='cal-ok'){const acts=S.pendingCal||[];closeSheet();S.pendingCal=null;toast('Envoi vers Google Agenda…',8000);return calExec(acts)}
