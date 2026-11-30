@@ -361,17 +361,21 @@ function vToday(){
   let sub='',prog='';
   if(cur){const st=toM(cur.start),p=Math.min(100,Math.max(0,(n-st)/cur.dur*100));sub=`Encore ${fDur(Math.max(1,st+cur.dur-n))}`;prog=`<div class="prog"><i style="width:${p.toFixed(0)}%"></i></div>`}
   else if(nxt){const d=toM(nxt.start)-n;sub=`Dans ${fDur(d)}`}
-  const nowCard=`<section class="now ${cur?'live':''}"><div class="now-top"><span class="pill"><i></i>${cur?'En ce moment':shown?'Ensuite':'Aujourd’hui'}</span>${shown?`<span class="now-time">${esc(shown.start)} – ${esc(fromM(toM(shown.start)+shown.dur))}</span>`:''}</div>
-  <strong>${esc(shown?shown.title:(all.length?'Plus rien à heure fixe aujourd’hui':'Journée vide'))}</strong>
-  ${shown?`<span class="sub">${esc(sub)} · ${esc((CATS[shown.cat]||CATS.perso)[0])}</span>`:`<span class="sub">${all.length?'Avance sur tes tâches sans horaire.':'Dicte ton planning en bas de l’écran.'}</span>`}${prog}</section>`;
-  const [cs,ct]=calCount(t0,t0);
+  const todo=all.filter(t=>t.status!=='done'),untodo=untimed.filter(t=>t.status!=='done');
+  let label,title,subtxt='';
+  if(cur){label='En ce moment';title=cur.title;subtxt=`${sub} · jusqu’à ${fromM(toM(cur.start)+cur.dur)}`}
+  else if(nxt){label='Prochaine tâche';title=nxt.title;subtxt=`à ${nxt.start} · ${sub}`}
+  else if(!all.length){label='Aujourd’hui';title='Rien de prévu';subtxt='Dicte ta journée en bas de l’écran.'}
+  else if(!todo.length){label='Aujourd’hui';title='Journée bouclée, tout est fait';subtxt=n>=toM(DAY_END)?'Coucher 23 h.':'Profite, ou avance sur demain.'}
+  else if(n>=toM(DAY_END)){label='Fin de journée';title='Il est temps de décrocher';subtxt=`${todo.length} tâche(s) pas faites : dis « reporte à demain ».`}
+  else{label='Plus rien d’autre à heure fixe';title=untodo[0]?untodo[0].title:'Tâches à finir';subtxt=untodo.length?`Il te reste ${untodo.length} tâche(s) sans heure : fais celle-ci maintenant, ou dis « cale-les ».`:''}
+  const nowCard=`<section class="now ${cur?'live':''}"><div class="now-top"><span class="pill"><i></i>${esc(label)}</span><span class="now-time">${done}/${all.length} faites</span></div>
+  <strong>${esc(title)}</strong>${subtxt?`<span class="sub">${esc(subtxt)}</span>`:''}${prog}</section>`;
   return `${nowCard}${paceBanner(timed,n)}
-  <div class="tiles"><div class="tile green"><b>${done}/${all.length}</b><span>faites</span></div><div class="tile blue"><b>${esc(fDur(mob))}</b><span>Mobbuy</span></div><div class="tile"><b>${all.length-done}</b><span>restantes</span></div></div>
-  <div class="acts"><button class="btn dark" data-act="new">${ico('plus')}Tâche</button><button class="btn elec" data-act="interv">${ico('bolt')}Intervention élec</button></div>
-  ${S.mcp?`<button class="btn cal" data-act="cal" data-from="${t0}" data-to="${t0}">${ico('week')}<span>Google Agenda + rappels</span><small>${cs}/${ct}</small></button>`:''}
-  <h2>Planning <small>${timed.length?timed.length+' créneau'+(timed.length>1?'x':''):''}</small></h2>${timed.length?dayGrid(timed,true):'<p class="empty">Aucun créneau. Dis par exemple : « Mobbuy de 9 h à 11 h, salle à 18 h ».</p>'}
+  <h2>Ma journée <small>${timed.length?timed.length+' créneau'+(timed.length>1?'x':''):'rien de calé'} · Mobbuy ${esc(fDur(mob))}</small></h2>${dayGrid(timed,true)}
   ${untimed.length?`<h2>Sans horaire <small>${untimed.length}</small></h2>${list(untimed,'')}`:''}
-  <h2>Pendant Claude Code <small>≤ 10 min</small></h2>${list(quick,'Rien en attente. Dis : « tâche rapide : répondre à Rayan ».')}
+  <div class="acts"><button class="btn dark" data-act="new">${ico('plus')}Tâche</button><button class="btn elec" data-act="interv">${ico('bolt')}Intervention élec</button></div>
+  ${quick.length?`<h2>Pendant Claude Code <small>≤ 10 min</small></h2>${list(quick,'')}`:''}
   <div class="sleep ${late.length?'bad':''}">${ico('moon')}<span>${late.length?`${late.length} tâche(s) après 22 h 30 : protège ton sommeil (coucher 23 h).`:'Coucher 23 h · réveil 8 h. Rien de prévu après 22 h 30.'}</span></div>`}
 
 function vWeek(){
