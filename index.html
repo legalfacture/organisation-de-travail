@@ -203,7 +203,7 @@ const CATS={mobbuy:['Mobbuy','#22e4ff'],elec:['MET Power Elec','#ffb13d'],sport:
 const STAT={todo:'À faire',doing:'En cours',done:'Fait',later:'Reporté'};
 const TITLES={aujourdhui:'Aujourd’hui',semaine:'Ma semaine','a-planifier':'À planifier',reglages:'Réglages'};
 const DAY_START='08:00',DAY_END='22:30',LAUNCH='2026-12-31';
-const S={cache:new Map(),session:null,sb:null,db:null,uid:null,col:null,tasks:new Map(),weeks:new Map(),diagDoc:null,loaded:false,lastSync:null,err:null,sample:null,dict:null,dl:null,desk:null,deskState:null,view:'aujourdhui',weekRef:null,pending:null,busy:false,dirty:false,diag:{}};
+const S={voiceOn:(()=>{try{return localStorage.getItem('odt-voice')!=='0'}catch(e){return true}})(),profile:null,cache:new Map(),session:null,sb:null,db:null,uid:null,col:null,tasks:new Map(),weeks:new Map(),diagDoc:null,loaded:false,lastSync:null,err:null,sample:null,dict:null,dl:null,desk:null,deskState:null,view:'aujourdhui',weekRef:null,pending:null,busy:false,dirty:false,diag:{}};
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ico=n=>`<svg><use href="#i-${n}"/></svg>`;
@@ -222,6 +222,7 @@ const SB_URL='https://wdtldvtyhpkvllqkyxuf.supabase.co';let SB_KEY=null;
 const MODEL='claude-haiku-5-5',BUDGET_USD=2,PRICE_IN=0.10,PRICE_OUT=0.50;
 const LS={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}}};
 const getKey=()=>LS.get('odt-claude-key');
+document.addEventListener('change',e=>{if(e.target&&e.target.id==='voice-on'){S.voiceOn=e.target.checked;LS.set('odt-voice',S.voiceOn?'1':'0');if(S.voiceOn)speak('La voix est activée.')}});
 const monthKey=()=>'usage_'+today().slice(0,7);
 const spent=()=>{const u=S.cache.get(monthKey());return u?+u.usd||0:0};
 const toast=(m,ms=2600)=>{const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',ms)};
@@ -381,6 +382,12 @@ function vSettings(){
   <div class="f" style="margin-top:10px"><label class="full">Clé API Claude (reste uniquement sur cet appareil)<input id="key-in" type="password" autocomplete="off" placeholder="${key?'•••••• clé enregistrée':'sk-ant-…'}"></label></div>
   <div class="btns"><button class="btn dark" data-act="save-key">Enregistrer la clé</button>${key?'<button class="btn" data-act="t-ask">Tester l’IA</button>':''}</div>
   ${d.ask!=null?`<p class="note">${st('ask','L’IA répond','Échec : '+esc(d.askErr||''))}</p>`:''}
+  <h2>Voix</h2>
+  <div class="card"><label class="chkl" style="display:flex;gap:10px;align-items:center;font-weight:700"><input type="checkbox" id="voice-on" ${S.voiceOn?'checked':''} style="width:24px;height:24px"> L’assistant me répond à voix haute</label></div>
+  <h2>Ma fiche profil</h2>
+  <p class="note">L’IA la lit à chaque fois : repas, salle, rythme, règles. Modifie-la quand tu veux.</p>
+  <textarea id="profile-in" class="dump" style="min-height:260px;font-size:15px">${esc(S.profile?.text||'')}</textarea>
+  <div class="btns"><button class="btn dark" data-act="save-profile">Enregistrer la fiche</button></div>
   <h2>Mes données</h2>
   <div class="card">${S.tasks.size} tâche(s), ${S.weeks.size} semaine(s), dans ta base Supabase « organisation-de-travail ». Personne d’autre n’y a accès.</div>
   <div class="row3"><button class="btn" data-act="exp-json">Exporter JSON</button><button class="btn" data-act="exp-csv">Exporter CSV</button><button class="btn" data-act="imp">Importer</button></div>
@@ -424,8 +431,10 @@ function describe(op){
   if(op.op==='delete')return `<span class="tag del">Supprimer</span> ${esc(tName(op.id))}`;
   if(op.op==='goals')return `<span class="tag goal">Objectifs</span> ${op.goals.map(g=>esc(g.text??g)).join(' · ')}`;
   return ''}
+function speak(t){if(!S.voiceOn||!t||!window.speechSynthesis)return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='fr-FR';const v=speechSynthesis.getVoices().find(v=>/^fr/i.test(v.lang));if(v)u.voice=v;u.rate=1.05;speechSynthesis.speak(u)}catch(e){}}
 function showProposal(reponse,ops){
-  S.pending=ops;
+  if(!reponse&&!ops.length)reponse='Je n’ai pas compris ce que je dois faire. Reformule, par exemple : « ajoute… », « décale… », « c’est fait… », ou pose ta question.';
+  S.pending=ops;speak(reponse);
   openSheet(`<h3>${ops.length?'Je propose':'Réponse'}</h3><p class="lead">${esc(reponse||'')}</p>${ops.length?`<ul class="prop">${ops.map(o=>`<li>${describe(o)}</li>`).join('')}</ul><div class="btns"><button class="btn" data-act="cancel">Annuler</button><button class="btn dark" data-act="ok">Valider (${ops.length})</button></div>`:'<div class="btns"><button class="btn dark" data-act="cancel">Fermer</button></div>'}`)}
 
 function editor(t,nodate){
@@ -488,7 +497,9 @@ Règles :
 - Dates relatives ("demain", "jeudi", "ce soir", "la semaine prochaine") résolues par rapport à aujourd'hui. Heure non donnée → start null. Durée non donnée → 30 (sauf évidence : séance de muscu 75, courses 60).
 - cat ∈ mobbuy, elec, sport, admin, courses, perso, repos. pri : 1 urgent/important, 2 normal, 3 bonus.
 - Si la consigne est ambiguë (quelle tâche ?), ops vide et pose une question courte dans "reponse".
-- "reponse" : une ou deux phrases simples en français qui résument ce que tu proposes.
+- Si Belka pose une QUESTION ou demande un CONSEIL (organisation, ordre des tâches, salle avant/après, repas…), réponds comme un coach d'organisation : 2 à 4 phrases concrètes et franches dans "reponse", en t'appuyant sur sa fiche profil et son planning du jour ; puis propose dans "ops" les changements qui appliquent ton conseil (il validera ou non). Ne laisse jamais "reponse" vide.
+- Tu n'as pas accès à ses conversations Claude ni à internet : seulement la fiche profil et le planning ci-dessous. Si une info manque, dis-le en une phrase.
+- "reponse" : écrite pour être lue à voix haute, simple, en français, sans liste ni emoji.
 
 Format exact :
 {"reponse":"...","ops":[
@@ -500,6 +511,8 @@ Format exact :
 
 Tâches existantes (JSON) : ${JSON.stringify(ctx)}
 Objectifs (JSON) : ${JSON.stringify(goals)}
+
+Fiche profil de Belka : """${(S.profile?.text||"(vide)").slice(0,6000)}"""
 
 Consignes de Belka : """${text.slice(0,4000)}"""`;
   let out;
@@ -518,6 +531,7 @@ $('#ask').addEventListener('submit',async e=>{e.preventDefault();
   if(!S.ai){const tasks=localParse(text);return showProposal(tasks.length?`Mode Rapide (sans Claude) : ${tasks.length} tâche(s) comprise(s). Vérifie puis valide ; tu peux corriger chaque tâche après en la touchant.`:'Je n’ai rien compris. Sépare les tâches par des virgules.',tasks.map(t=>({op:'add',task:t})))}
   if(!getKey())return toast('Ajoute ta clé Claude dans Réglages, ou passe en mode Rapide.',5000);
   if(spent()>=BUDGET_USD){S.ai=false;LS.set('mp-ai','0');setMode();return toast('Budget IA de 2 $ atteint ce mois-ci : mode Rapide jusqu’au 1er du mois.',6000)}
+  try{if(S.voiceOn&&window.speechSynthesis){speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(''))}}catch(e){}
   S.busy=true;$('#q').blur();openSheet('<h3>Je lis tes consignes…</h3><p class="note">Quelques secondes.</p>');
   try{const r=await ask(text);showProposal(r.reponse,r.ops)}
   catch(err){const c=err&&err.code;openSheet(`<h3>Pas de réponse</h3><p class="lead">${c==='budget'?'Budget IA de 2 $ atteint ce mois-ci : utilise le mode Rapide.':c==='authentication_error'?'Clé Claude refusée : vérifie-la dans Réglages.':c==='billing_error'||c==='permission_error'?'Compte Claude sans crédit ou limite atteinte (console.anthropic.com).':c==='rate_limit_error'||c==='overloaded_error'?'Claude est occupé, réessaie dans une minute.':'L’assistant n’a pas pu répondre ('+esc(c||err.message||'erreur')+'). Vérifie ta connexion.'}</p><div class="btns"><button class="btn dark" data-act="cancel">Fermer</button></div>`)}
@@ -591,6 +605,7 @@ document.addEventListener('click',async e=>{
   if(a==='catchup'){const ops=[...S.tasks.values()].filter(t=>t.status!=='done'&&t.date&&t.date<today()&&t.status!=='later').map(t=>({op:'update',id:t.id,set:{date:today(),start:null}}));return showProposal('Je remets ces tâches en retard à aujourd’hui, sans horaire.',ops)}
   if(a==='t-write'){try{await S.col.doc('diag').set({kind:'diag',at:Date.now(),from:/iPhone|iPad/.test(navigator.userAgent)?'iPhone':/Mac/.test(navigator.userAgent)?'Mac':'autre appareil'});S.diag.write=true}catch(err){S.diag.write=false}return render()}
   if(a==='t-ask'){S.diag.ask=null;try{const r=await callClaude('Réponds seulement par le mot OK.',5);S.diag.ask=/ok/i.test(r||'')}catch(err){S.diag.ask=false;S.diag.askErr=err.code||err.message}return render()}
+  if(a==='save-profile'){const t=($('#profile-in')?.value||'').slice(0,8000);await S.col.doc('profil').set({kind:'profile',text:t,updated:Date.now()});return toast('Fiche profil enregistrée')}
   if(a==='save-key'){const v=($('#key-in')?.value||'').trim();if(v&&!/^sk-ant-/.test(v))return toast('Ça ne ressemble pas à une clé Claude (elle commence par sk-ant-).');LS.set('odt-claude-key',v||null);if(v){S.ai=true;LS.set('mp-ai','1');setMode()}toast(v?'Clé enregistrée sur cet appareil':'Clé supprimée de cet appareil');return render()}
   if(a==='save-sbk'){const v=($('#sbk-in')?.value||'').trim();if(!/^sb_publishable_/.test(v))return toast('La clé doit commencer par sb_publishable_');LS.set('odt-sb-key',v);location.reload();return}
   if(a==='logout'){await S.sb.auth.signOut();location.reload();return}
@@ -623,7 +638,7 @@ route();
 
 /* ---------- Démarrage ---------- */
 function applyCache(){S.tasks.clear();S.weeks.clear();
-  for(const[id,x]of S.cache){if(x.kind==='task')S.tasks.set(id,{...x,id});else if(x.kind==='week')S.weeks.set(id,x);else if(x.kind==='diag')S.diagDoc=x}
+  for(const[id,x]of S.cache){if(x.kind==='task')S.tasks.set(id,{...x,id});else if(x.kind==='week')S.weeks.set(id,x);else if(x.kind==='diag')S.diagDoc=x;else if(x.kind==='profile')S.profile=x}
   S.loaded=true;render()}
 async function load(){if(!S.session)return;
   const{data,error}=await S.sb.from('items').select('id,data');
