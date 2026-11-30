@@ -77,6 +77,7 @@ h2 small{font-size:14px;color:var(--mute);font-weight:600}
 .cal .ev{position:absolute;border-radius:10px;padding:4px 8px;overflow:hidden;border:0;text-align:left;background:color-mix(in srgb,var(--c) 26%,#1a0b38);border-left:4px solid var(--c);color:var(--ink);font-size:13px;line-height:1.2;display:flex;flex-direction:column;gap:1px;box-shadow:0 2px 8px rgb(0 0 0/.3)}
 .cal .ev b{font-size:13px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cal .ev span{font-size:11px;opacity:.8;white-space:nowrap}
+.cal .ev.one{justify-content:center;padding:2px 8px}.cal .ev.one b span{font-weight:600;opacity:.8}
 .cal .ev.done{opacity:.45}.cal .ev.done b{text-decoration:line-through}
 .cal .now-line{position:absolute;left:44px;right:0;border-top:2px solid var(--pink);z-index:3}
 .cal .now-line::before{content:"";position:absolute;left:-5px;top:-5px;width:8px;height:8px;border-radius:50%;background:var(--pink)}
@@ -333,7 +334,7 @@ function itemHtml(t){
   return `<div class="item" style="--c:${c[1]}"><button class="chk" data-act="cycle" data-id="${esc(t.id)}" aria-label="État : ${esc(STAT[t.status]||'')}, toucher pour changer">${t.status==='done'?'✓':''}</button><button class="body" data-act="edit" data-id="${esc(t.id)}"><span class="tt">${esc(t.title)}</span><span class="meta">${m.join('')}</span></button></div>`}
 const card=t=>`<div class="${esc(t.status)}">${itemHtml(t)}</div>`;
 const list=(a,empty)=>a.length?`<div class="list">${a.map(card).join('')}</div>`:`<p class="empty">${empty}</p>`;
-const PXH=56,H0=7,H1=24;
+const PXH=64,H0=7,H1=24;
 function dayGrid(a,isToday){
   const ev=a.filter(t=>t.start).map(t=>({t,s:toM(t.start),e:toM(t.start)+(t.dur||30)})).sort((x,y)=>x.s-y.s||y.e-x.e);
   let lo=H0*60,hi=H1*60;ev.forEach(x=>{lo=Math.min(lo,Math.floor(x.s/60)*60);hi=Math.max(hi,Math.ceil(x.e/60)*60)});hi=Math.min(hi,24*60);
@@ -342,7 +343,8 @@ function dayGrid(a,isToday){
   ev.forEach(x=>{if(x.s>=clEnd&&cluster.length)flush();cluster.push(x);clEnd=Math.max(clEnd,x.e)});if(cluster.length)flush();
   const y=m=>(m-lo)/60*PXH,H=y(hi)+8;let hrs='';for(let m=lo;m<=hi;m+=60)hrs+=`<div class="hr" style="top:${y(m)+4}px"><span>${fromM(m%1440).replace(':00',' h')}</span></div>`;
   const blocks=ev.map(x=>{const c=(CATS[x.t.cat]||CATS.perso)[1],L=48,w=`(100% - ${L+6}px)/${x.n}`;
-    return `<button class="ev ${esc(x.t.status)}" data-act="edit" data-id="${esc(x.t.id)}" style="--c:${c};top:${y(x.s)+5}px;height:${Math.max(y(x.e)-y(x.s)-2,20)}px;left:calc(${L}px + ${w} * ${x.col});width:calc(${w} - 4px)"><b>${esc(x.t.title)}</b><span>${esc(x.t.start)}–${esc(fromM(x.e%1440))} · ${esc(fDur(x.t.dur||30))}</span></button>`}).join('');
+    const hg=Math.max(y(x.e)-y(x.s)-2,22),tm=`${x.t.start}–${fromM(x.e%1440)}`;
+    return `<button class="ev ${esc(x.t.status)}${hg<46?' one':''}" data-act="edit" data-id="${esc(x.t.id)}" style="--c:${c};top:${y(x.s)+5}px;height:${hg}px;left:calc(${L}px + ${w} * ${x.col});width:calc(${w} - 4px)">${hg<46?`<b>${esc(x.t.title)}<span> · ${esc(tm)}</span></b>`:`<b>${esc(x.t.title)}</b><span>${esc(tm)} · ${esc(fDur(x.t.dur||30))}</span>`}</button>`}).join('');
   const n=nowM(),nl=isToday&&n>=lo&&n<=hi?`<div class="now-line" style="top:${y(n)+4}px"></div>`:'';
   return `<div class="cal" style="height:${H}px">${hrs}${blocks}${nl}</div>`}
 const timeline=(a,curId)=>a.map(t=>`<div class="tl ${esc(t.status)} ${t.id===curId?'cur':''}"><div class="tl-time"><b>${esc(t.start)}</b><span>${esc(fromM(toM(t.start)+(t.dur||30)))}</span></div>${itemHtml(t)}</div>`).join('');
