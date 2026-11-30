@@ -71,6 +71,15 @@ h2 small{font-size:14px;color:var(--mute);font-weight:600}
 :focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 /* Frise horaire */
 .tl{display:grid;grid-template-columns:54px minmax(0,1fr);gap:10px;margin-bottom:8px}
+.cal{position:relative;margin-top:6px;border-radius:18px;background:var(--card);box-shadow:var(--shadow);overflow:hidden}
+.cal .hr{position:absolute;left:0;right:0;border-top:1px solid var(--line);font-size:11px;font-weight:700;color:var(--mute)}
+.cal .hr span{position:absolute;left:8px;top:-1px;transform:translateY(-50%);background:var(--card);padding:0 4px}
+.cal .ev{position:absolute;border-radius:10px;padding:4px 8px;overflow:hidden;border:0;text-align:left;background:color-mix(in srgb,var(--c) 26%,#1a0b38);border-left:4px solid var(--c);color:var(--ink);font-size:13px;line-height:1.2;display:flex;flex-direction:column;gap:1px;box-shadow:0 2px 8px rgb(0 0 0/.3)}
+.cal .ev b{font-size:13px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cal .ev span{font-size:11px;opacity:.8;white-space:nowrap}
+.cal .ev.done{opacity:.45}.cal .ev.done b{text-decoration:line-through}
+.cal .now-line{position:absolute;left:44px;right:0;border-top:2px solid var(--pink);z-index:3}
+.cal .now-line::before{content:"";position:absolute;left:-5px;top:-5px;width:8px;height:8px;border-radius:50%;background:var(--pink)}
 .tl-time{text-align:right;padding-top:12px;line-height:1.15}
 .tl-time b{display:block;font-size:17px;font-weight:800}.tl-time span{font-size:13px;color:var(--mute);font-weight:600}
 .item{display:flex;gap:12px;align-items:center;background:var(--card);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-radius:16px;padding:8px 12px 8px 14px;box-shadow:var(--shadow);border-left:5px solid var(--c,#8e8e93)}
@@ -219,7 +228,7 @@ const fDay=s=>new Date(s+'T12:00:00').toLocaleDateString('fr-FR',{weekday:'short
 const fLong=s=>new Date(s+'T12:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
 const fDur=m=>m<60?m+' min':Math.floor(m/60)+' h'+(m%60?String(m%60).padStart(2,'0'):'');
 const SB_URL='https://wdtldvtyhpkvllqkyxuf.supabase.co';let SB_KEY=null;
-const MODEL='claude-haiku-5-5',BUDGET_USD=2,PRICE_IN=0.10,PRICE_OUT=0.50;
+const MODEL='claude-sonnet-5-5',BUDGET_USD=20,PRICE_IN=3,PRICE_OUT=15; // tarifs prudents (estimation haute) pour le compteur
 const LS={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}}};
 const getKey=()=>LS.get('odt-claude-key');
 document.addEventListener('change',e=>{if(e.target&&e.target.id==='voice-on'){S.voiceOn=e.target.checked;LS.set('odt-voice',S.voiceOn?'1':'0');if(S.voiceOn)speak('La voix est activée.')}});
@@ -324,6 +333,18 @@ function itemHtml(t){
   return `<div class="item" style="--c:${c[1]}"><button class="chk" data-act="cycle" data-id="${esc(t.id)}" aria-label="État : ${esc(STAT[t.status]||'')}, toucher pour changer">${t.status==='done'?'✓':''}</button><button class="body" data-act="edit" data-id="${esc(t.id)}"><span class="tt">${esc(t.title)}</span><span class="meta">${m.join('')}</span></button></div>`}
 const card=t=>`<div class="${esc(t.status)}">${itemHtml(t)}</div>`;
 const list=(a,empty)=>a.length?`<div class="list">${a.map(card).join('')}</div>`:`<p class="empty">${empty}</p>`;
+const PXH=56,H0=7,H1=24;
+function dayGrid(a,isToday){
+  const ev=a.filter(t=>t.start).map(t=>({t,s:toM(t.start),e:toM(t.start)+(t.dur||30)})).sort((x,y)=>x.s-y.s||y.e-x.e);
+  let lo=H0*60,hi=H1*60;ev.forEach(x=>{lo=Math.min(lo,Math.floor(x.s/60)*60);hi=Math.max(hi,Math.ceil(x.e/60)*60)});hi=Math.min(hi,24*60);
+  // colonnes pour les chevauchements
+  let cluster=[],clEnd=-1;const flush=()=>{const cols=[];cluster.forEach(x=>{let c=cols.findIndex(e=>e<=x.s);if(c<0){c=cols.length;cols.push(0)}cols[c]=x.e;x.col=c});cluster.forEach(x=>x.n=cols.length);cluster=[]};
+  ev.forEach(x=>{if(x.s>=clEnd&&cluster.length)flush();cluster.push(x);clEnd=Math.max(clEnd,x.e)});if(cluster.length)flush();
+  const y=m=>(m-lo)/60*PXH,H=y(hi)+8;let hrs='';for(let m=lo;m<=hi;m+=60)hrs+=`<div class="hr" style="top:${y(m)+4}px"><span>${fromM(m%1440).replace(':00',' h')}</span></div>`;
+  const blocks=ev.map(x=>{const c=(CATS[x.t.cat]||CATS.perso)[1],L=48,w=`(100% - ${L+6}px)/${x.n}`;
+    return `<button class="ev ${esc(x.t.status)}" data-act="edit" data-id="${esc(x.t.id)}" style="--c:${c};top:${y(x.s)+5}px;height:${Math.max(y(x.e)-y(x.s)-2,20)}px;left:calc(${L}px + ${w} * ${x.col});width:calc(${w} - 4px)"><b>${esc(x.t.title)}</b><span>${esc(x.t.start)}–${esc(fromM(x.e%1440))} · ${esc(fDur(x.t.dur||30))}</span></button>`}).join('');
+  const n=nowM(),nl=isToday&&n>=lo&&n<=hi?`<div class="now-line" style="top:${y(n)+4}px"></div>`:'';
+  return `<div class="cal" style="height:${H}px">${hrs}${blocks}${nl}</div>`}
 const timeline=(a,curId)=>a.map(t=>`<div class="tl ${esc(t.status)} ${t.id===curId?'cur':''}"><div class="tl-time"><b>${esc(t.start)}</b><span>${esc(fromM(toM(t.start)+(t.dur||30)))}</span></div>${itemHtml(t)}</div>`).join('');
 
 function vToday(){
@@ -346,7 +367,7 @@ function vToday(){
   <div class="tiles"><div class="tile green"><b>${done}/${all.length}</b><span>faites</span></div><div class="tile blue"><b>${esc(fDur(mob))}</b><span>Mobbuy</span></div><div class="tile"><b>${all.length-done}</b><span>restantes</span></div></div>
   <div class="acts"><button class="btn dark" data-act="new">${ico('plus')}Tâche</button><button class="btn elec" data-act="interv">${ico('bolt')}Intervention élec</button></div>
   ${S.mcp?`<button class="btn cal" data-act="cal" data-from="${t0}" data-to="${t0}">${ico('week')}<span>Google Agenda + rappels</span><small>${cs}/${ct}</small></button>`:''}
-  <h2>Planning <small>${timed.length?timed.length+' créneau'+(timed.length>1?'x':''):''}</small></h2>${timed.length?timeline(timed,cur&&cur.id):'<p class="empty">Aucun créneau. Dis par exemple : « Mobbuy de 9 h à 11 h, salle à 18 h ».</p>'}
+  <h2>Planning <small>${timed.length?timed.length+' créneau'+(timed.length>1?'x':''):''}</small></h2>${timed.length?dayGrid(timed,true):'<p class="empty">Aucun créneau. Dis par exemple : « Mobbuy de 9 h à 11 h, salle à 18 h ».</p>'}
   ${untimed.length?`<h2>Sans horaire <small>${untimed.length}</small></h2>${list(untimed,'')}`:''}
   <h2>Pendant Claude Code <small>≤ 10 min</small></h2>${list(quick,'Rien en attente. Dis : « tâche rapide : répondre à Rayan ».')}
   <div class="sleep ${late.length?'bad':''}">${ico('moon')}<span>${late.length?`${late.length} tâche(s) après 22 h 30 : protège ton sommeil (coucher 23 h).`:'Coucher 23 h · réveil 8 h. Rien de prévu après 22 h 30.'}</span></div>`}
@@ -363,7 +384,7 @@ function vWeek(){
   <h2>Objectifs</h2><div class="box">${goals.map((g,i)=>`<div class="goal"><input type="checkbox" data-goal-done="${i}" ${g.done?'checked':''} aria-label="Objectif ${i+1} atteint"><input type="text" data-goal="${i}" value="${esc(g.text)}" placeholder="Objectif ${i+1}"></div>`).join('')}</div>
   <input type="hidden" id="wk-key" value="${esc(wk)}">
   <h2>Temps prévu</h2>${bars?`<div class="box bars">${bars}</div>`:'<p class="empty">Rien de planifié cette semaine.</p>'}
-  ${days.map(d=>{const a=dayTasks(d).sort(byStart);return `<div class="day ${d===today()?'is-today':''}"><div class="day-h"><b>${esc(fLong(d))}</b><span>${a.filter(t=>t.status==='done').length}/${a.length}</span></div>${list(a,'Rien de prévu.')}</div>`}).join('')}`}
+  ${days.map(d=>{const a=dayTasks(d).sort(byStart);return `<div class="day ${d===today()?'is-today':''}"><div class="day-h"><b>${esc(fLong(d))}</b><span>${a.filter(t=>t.status==='done').length}/${a.length}</span></div>${a.some(t=>t.start)?dayGrid(a.filter(t=>t.start),d===today()):''}${a.some(t=>!t.start)?list(a.filter(t=>!t.start),''):(a.length?'':'<p class="empty">Rien de prévu.</p>')}</div>`}).join('')}`}
 
 function vInbox(){
   const a=[...S.tasks.values()].filter(t=>t.status!=='done'&&(!t.date||t.status==='later')).sort((x,y)=>(x.pri||2)-(y.pri||2));
@@ -383,7 +404,7 @@ function vSettings(){
   <li><span>Dictée</span>${S.srOk?'<span class="st-ok">Bouton micro + clavier</span>':'<span class="st-wait">Micro du clavier</span>'}</li>
   </ul>
   <h2>Mode IA (Claude)</h2>
-  <div class="card">Budget du mois : <b>${sp.toFixed(3).replace('.',',')} $ / ${BUDGET_USD} $</b> (${u.calls||0} demande(s)). Au-delà, l’IA se coupe seule jusqu’au 1er du mois.</div>
+  <div class="card">Budget du mois : <b>${sp.toFixed(3).replace('.',',')} $ / ${BUDGET_USD} $</b> (${u.calls||0} demande(s)). Payé par tes 200 $ de crédits inclus ; au-delà de 20 $ l’IA se coupe seule jusqu’au 1er du mois.</div>
   <div class="f" style="margin-top:10px"><label class="full">Clé API Claude (reste uniquement sur cet appareil)<input id="key-in" type="password" autocomplete="off" placeholder="${key?'•••••• clé enregistrée':'sk-ant-…'}"></label></div>
   <div class="btns"><button class="btn dark" data-act="save-key">Enregistrer la clé</button>${key?'<button class="btn" data-act="t-ask">Tester l’IA</button>':''}</div>
   ${d.ask!=null?`<p class="note">${st('ask','L’IA répond','Échec : '+esc(d.askErr||''))}</p>`:''}
@@ -510,6 +531,8 @@ Contexte de Belka :
 
 Règles :
 - Belka DICTE à l'oral : hésitations, répétitions, « du coup », « en gros », « tu vois », phrases qui se corrigent, mots mal transcrits par la dictée. Ne t'arrête jamais à la forme : retrouve l'intention de chaque morceau. Si un détail manque (heure, jour), choisis le plus logique d'après sa fiche profil et dis-le dans "reponse" ; ne bloque pas toute la demande pour un détail.
+- Lexique de Belka : « caler » / « mettre » / « placer » = planifier AVEC un horaire ; « ranger le mobile », « ranger l'application », « les parcours », « l'app » = travail Mobbuy ; « enlève », « supprime », « vire » = op delete sur les tâches concernées ; « décale », « bouge », « on va le faire plutôt demain » = update date/heure ; « 8 heures dans la journée » = durée TOTALE à répartir en blocs de 90-120 min avec pauses ; « à 4 h » dans un contexte d'après-midi = 16:00 ; « lundi » quand on est lundi = aujourd'hui ; « je viens de sortir de chez le client » = la visite est faite (status done) ; « on réorganisera après » = place quand même maintenant.
+- Il ne pose jamais une question « à vide » : chaque phrase est soit une action sur le planning, soit une question à laquelle tu réponds. Ne réponds JAMAIS que tu n'as pas compris si tu peux deviner l'intention : propose ta meilleure lecture et dis-la dans "reponse".
 - Une même dictée contient souvent plusieurs consignes : traite-les TOUTES.
 - Tâches répétées sur plusieurs jours (salle tous les matins, repas chaque jour, bloc Mobbuy toute la semaine) : UNE seule op "repeat" par tâche, avec la liste des dates. Jamais une op par jour.
 - Travail que Belka confie à Claude (« c'est une tâche pour Claude », simulation de commande, recherche, préparation d'un devis…) : ajoute une tâche normale dont le titre commence par « Claude : », pour qu'il la donne à Claude dans une conversation.
@@ -545,7 +568,7 @@ Ta proposition précédente (pas encore validée) : ${JSON.stringify({reponse:co
 CORRECTION de Belka sur cette proposition : """${text.slice(0,4000)}"""
 Renvoie la proposition COMPLÈTE corrigée (toutes les ops, pas seulement les changements), en gardant ce qu'il n'a pas contesté. Dans "reponse", dis en une ou deux phrases ce que tu as changé.`:`Consignes de Belka : """${text.slice(0,4000)}"""`}`;
   let out;
-  {const txt=await callClaude(prompt,8000);const mm=txt.match(/\{[\s\S]*\}/);try{out=JSON.parse(mm?mm[0]:'{}')}catch(e){throw{code:'parse'}}}
+  {const txt=await callClaude(prompt,8000);const mm=txt.match(/\{[\s\S]*\}/);try{out=JSON.parse(mm?mm[0]:'{}')}catch(e){if(txt.trim()&&!mm)out={reponse:txt.trim().slice(0,1200),ops:[]};else throw{code:'parse'}}}
   if(typeof out==='string'){const mm=out.match(/\{[\s\S]*\}/);out=JSON.parse(mm?mm[0]:'{}')}
   const ops=(Array.isArray(out?.ops)?out.ops:[]).slice(0,150).filter(o=>o&&(
     (o.op==='repeat'&&o.task&&o.task.title&&Array.isArray(o.dates)&&o.dates.length&&o.dates.every(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)))||
@@ -560,7 +583,7 @@ $('#ask').addEventListener('submit',async e=>{e.preventDefault();
   if(!S.col)return toast('Données non connectées : ouvre la page connecté à claude.ai.');
   if(!S.ai){const tasks=localParse(text);return showProposal(tasks.length?`Mode Rapide (sans Claude) : ${tasks.length} tâche(s) comprise(s). Vérifie puis valide ; tu peux corriger chaque tâche après en la touchant.`:'Je n’ai rien compris. Sépare les tâches par des virgules.',tasks.map(t=>({op:'add',task:t})))}
   if(!getKey())return toast('Ajoute ta clé Claude dans Réglages, ou passe en mode Rapide.',5000);
-  if(spent()>=BUDGET_USD){S.ai=false;LS.set('mp-ai','0');setMode();return toast('Budget IA de 2 $ atteint ce mois-ci : mode Rapide jusqu’au 1er du mois.',6000)}
+  if(spent()>=BUDGET_USD){S.ai=false;LS.set('mp-ai','0');setMode();return toast('Budget IA de 20 $ atteint ce mois-ci : mode Rapide jusqu’au 1er du mois.',6000)}
   return runAsk(text,null)});
 async function runAsk(text,convo){
   if(S.busy)return;
@@ -568,7 +591,7 @@ async function runAsk(text,convo){
   S.busy=true;$('#q').blur();
   if(convo){const b=$('#fix-box');if(b)b.innerHTML='<p class="note">Je corrige la proposition…</p>'}else openSheet('<h3>Je lis tes consignes…</h3><p class="note">Quelques secondes.</p>');
   try{const r=await ask(text,convo);S.convo={text:convo?convo.text+' / Correction : '+text:text,reponse:r.reponse,ops:r.ops};if(!convo){$('#q').value='';q.style.height=''}showProposal(r.reponse,r.ops,true)}
-  catch(err){const c=err&&err.code;openSheet(`<h3>Pas de réponse</h3><p class="lead">${c==='parse'?'Ta demande était très longue et la réponse s’est coupée. Renvoie-la en deux morceaux.':c==='budget'?'Budget IA de 2 $ atteint ce mois-ci : utilise le mode Rapide.':c==='authentication_error'?'Clé Claude refusée : vérifie-la dans Réglages.':c==='billing_error'||c==='permission_error'?'Compte Claude sans crédit ou limite atteinte (console.anthropic.com).':c==='rate_limit_error'||c==='overloaded_error'?'Claude est occupé, réessaie dans une minute.':'L’assistant n’a pas pu répondre ('+esc(c||err.message||'erreur')+'). Vérifie ta connexion.'}</p><div class="btns"><button class="btn dark" data-act="cancel">Fermer</button></div>`)}
+  catch(err){const c=err&&err.code;openSheet(`<h3>Pas de réponse</h3><p class="lead">${c==='parse'?'Ta demande était très longue et la réponse s’est coupée. Renvoie-la en deux morceaux.':c==='budget'?'Budget IA de 20 $ atteint ce mois-ci : utilise le mode Rapide.':c==='authentication_error'?'Clé Claude refusée : vérifie-la dans Réglages.':c==='billing_error'||c==='permission_error'?'Compte Claude sans crédit ou limite atteinte (console.anthropic.com).':c==='rate_limit_error'||c==='overloaded_error'?'Claude est occupé, réessaie dans une minute.':'L’assistant n’a pas pu répondre ('+esc(c||err.message||'erreur')+'). Vérifie ta connexion.'}</p><div class="btns"><button class="btn dark" data-act="cancel">Fermer</button></div>`)}
   finally{S.busy=false}}
 const q=$('#q');q.addEventListener('input',()=>{q.style.height='auto';q.style.height=Math.min(q.scrollHeight,150)+'px'});
 q.addEventListener('paste',()=>setTimeout(()=>{if(q.value.trim()&&!S.busy){q.dispatchEvent(new Event('input'));$('#ask').requestSubmit()}},150));
