@@ -415,6 +415,10 @@ function vSettings(){
   <div class="f" style="margin-top:10px"><label class="full">Clé API Claude (reste uniquement sur cet appareil)<input id="key-in" type="password" autocomplete="off" placeholder="${key?'•••••• clé enregistrée':'sk-ant-…'}"></label></div>
   <div class="btns"><button class="btn dark" data-act="save-key">Enregistrer la clé</button>${key?'<button class="btn" data-act="t-ask">Tester l’IA</button>':''}</div>
   ${d.ask!=null?`<p class="note">${st('ask','L’IA répond','Échec : '+esc(d.askErr||''))}</p>`:''}
+  <h2>Notifications (rappels 10 min avant)</h2>
+  <div class="card">Ton planning devient un calendrier « Pilotage » sur l’iPhone : chaque tâche avec une heure sonne 10 minutes avant. Mise à jour automatique (jusqu’à 15 min de délai).</div>
+  ${S.feed?`<div class="btns"><a class="btn dark" style="text-decoration:none" href="webcal://${SB_URL.replace('https://','')}/functions/v1/agenda-ics?t=${esc(S.feed)}">S’abonner sur cet appareil</a><button class="btn" data-act="copy-feed">Copier le lien</button></div>
+  <p class="note">Sur l’iPhone : touche « S’abonner » → « S’abonner » → « Ajouter ». Puis Réglages iPhone → Calendrier → Comptes → Pilotage : vérifie que « Supprimer les alertes » est désactivé.</p>`:'<p class="note">Lien en cours de chargement…</p>'}
   <h2>Voix</h2>
   <div class="card"><label class="chkl" style="display:flex;gap:10px;align-items:center;font-weight:700"><input type="checkbox" id="voice-on" ${S.voiceOn?'checked':''} style="width:24px;height:24px"> L’assistant me répond à voix haute</label></div>
   <h2>Ma fiche profil</h2>
@@ -677,6 +681,7 @@ document.addEventListener('click',async e=>{
   if(a==='catchup'){const ops=[...S.tasks.values()].filter(t=>t.status!=='done'&&t.date&&t.date<today()&&t.status!=='later').map(t=>({op:'update',id:t.id,set:{date:today(),start:null}}));return showProposal('Je remets ces tâches en retard à aujourd’hui, sans horaire.',ops)}
   if(a==='t-write'){try{await S.col.doc('diag').set({kind:'diag',at:Date.now(),from:/iPhone|iPad/.test(navigator.userAgent)?'iPhone':/Mac/.test(navigator.userAgent)?'Mac':'autre appareil'});S.diag.write=true}catch(err){S.diag.write=false}return render()}
   if(a==='t-ask'){S.diag.ask=null;try{const r=await callClaude('Réponds seulement par le mot OK.',5);S.diag.ask=/ok/i.test(r||'')}catch(err){S.diag.ask=false;S.diag.askErr=err.code||err.message}return render()}
+  if(a==='copy-feed'){const u=`https://${SB_URL.replace('https://','')}/functions/v1/agenda-ics?t=${S.feed}`;try{await navigator.clipboard.writeText(u);toast('Lien copié : ne le partage avec personne')}catch(e){toast('Copie impossible ici')}return}
   if(a==='save-profile'){const t=($('#profile-in')?.value||'').slice(0,8000);await S.col.doc('profil').set({kind:'profile',text:t,updated:Date.now()});return toast('Fiche profil enregistrée')}
   if(a==='save-key'){const v=($('#key-in')?.value||'').trim();if(v&&!/^sk-ant-/.test(v))return toast('Ça ne ressemble pas à une clé Claude (elle commence par sk-ant-).');LS.set('odt-claude-key',v||null);if(v){S.ai=true;LS.set('mp-ai','1');setMode()}toast(v?'Clé enregistrée sur cet appareil':'Clé supprimée de cet appareil');return render()}
   if(a==='save-sbk'){const v=($('#sbk-in')?.value||'').trim();if(!/^sb_publishable_/.test(v))return toast('La clé doit commencer par sb_publishable_');LS.set('odt-sb-key',v);location.reload();return}
@@ -738,6 +743,7 @@ async function callClaude(prompt,max){
   S.col={doc:docRef};
   const onSession=async s=>{S.session=s;S.needLogin=!s;if(!s){S.cache.clear();return render()}
     await load();
+    S.sb.from('feed_tokens').select('token').maybeSingle().then(({data})=>{if(data&&data.token){S.feed=data.token;render()}});
     if(!S.chan){S.chan=S.sb.channel('items-'+s.user.id).on('postgres_changes',{event:'*',schema:'public',table:'items'},softLoad).subscribe()}};
   const{data}=await S.sb.auth.getSession();await onSession(data.session);
   S.sb.auth.onAuthStateChange((ev,s)=>{if(ev==='SIGNED_IN'&&!S.session)onSession(s);else if(ev==='SIGNED_OUT')onSession(null);else if(s)S.session=s});
