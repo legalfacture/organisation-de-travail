@@ -249,6 +249,11 @@ const tName=id=>S.tasks.get(id)?.title||'?';
 
 /* ---------- Écriture ---------- */
 async function applyOps(ops,noCal){let n=0;const calTouch=[];
+  ops=ops.flatMap(o=>o.op==='repeat'?(o.dates||[]).map(d=>({op:'add',task:{...o.task,date:d}})):[o]);
+  const adds=ops.filter(o=>o.op==='add');ops=ops.filter(o=>o.op!=='add');
+  if(adds.length&&S.sb){const rows=adds.map(o=>{const t=newTask(o.task);return{user_id:S.session.user.id,id:newId()+Math.random().toString(36).slice(2,5),kind:'task',data:t,updated_at:new Date().toISOString()}});
+    for(let i=0;i<rows.length;i+=100){const{error}=await S.sb.from('items').upsert(rows.slice(i,i+100));if(error){toast('Erreur d’enregistrement : '+error.message);break}n+=Math.min(100,rows.length-i)}
+    await load()}
   for(const op of ops){try{
     if(op.op==='add'){await S.col.doc(newId()).set(newTask(op.task));n++}
     else if(op.op==='update'&&S.tasks.has(op.id)){const{id,...cur}=S.tasks.get(op.id);const body=clean(op.set,{...cur,updated:Date.now()});await S.col.doc(op.id).set(body);n++;if(body.gcalId)calTouch.push({id:op.id,...body})}
@@ -429,6 +434,7 @@ function describe(op){
     if(s.quick!=null)ch.push(s.quick?'→ rapide':'→ normale');
     return `<span class="tag mod">Modifier</span> ${esc(tName(op.id))} ${ch.join(' ')}`}
   if(op.op==='delete')return `<span class="tag del">Supprimer</span> ${esc(tName(op.id))}`;
+  if(op.op==='repeat'){const t=op.task||{},ds=op.dates||[];return `<span class="tag add">Répéter</span> ${esc(t.title)} — ${ds.length} jour(s)${ds.length?' ('+esc(fDay(ds[0]))+' → '+esc(fDay(ds[ds.length-1]))+')':''}${t.start?' à '+esc(t.start):''} · ${esc(fDur(+t.dur||30))}`}
   if(op.op==='goals')return `<span class="tag goal">Objectifs</span> ${op.goals.map(g=>esc(g.text??g)).join(' · ')}`;
   return ''}
 function speak(t){if(!S.voiceOn||!t||!window.speechSynthesis)return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='fr-FR';const v=speechSynthesis.getVoices().find(v=>/^fr/i.test(v.lang));if(v)u.voice=v;u.rate=1.05;speechSynthesis.speak(u)}catch(e){}}
@@ -489,7 +495,10 @@ Contexte de Belka :
 - Repas à préserver si tu organises une journée : 12:30–13:30 et 19:30–20:30.
 
 Règles :
+- Belka DICTE à l'oral : hésitations, répétitions, « du coup », « en gros », « tu vois », phrases qui se corrigent, mots mal transcrits par la dictée. Ne t'arrête jamais à la forme : retrouve l'intention de chaque morceau. Si un détail manque (heure, jour), choisis le plus logique d'après sa fiche profil et dis-le dans "reponse" ; ne bloque pas toute la demande pour un détail.
 - Une même dictée contient souvent plusieurs consignes : traite-les TOUTES.
+- Tâches répétées sur plusieurs jours (salle tous les matins, repas chaque jour, bloc Mobbuy toute la semaine) : UNE seule op "repeat" par tâche, avec la liste des dates. Jamais une op par jour.
+- Travail que Belka confie à Claude (« c'est une tâche pour Claude », simulation de commande, recherche, préparation d'un devis…) : ajoute une tâche normale dont le titre commence par « Claude : », pour qu'il la donne à Claude dans une conversation.
 - Modifier, déplacer, décaler, terminer, commencer, reporter une tâche existante : op "update" avec son id (ne la recrée pas). "c'est fait" → status "done". "je commence" → "doing". "reporte sans date" → date null, start null, status "later".
 - Supprimer seulement si Belka le dit clairement : op "delete".
 - N'invente aucune tâche non demandée. Exception : s'il demande d'organiser / planifier sa journée ou sa semaine, attribue des horaires (update start/date) aux tâches existantes, sans chevauchement, priorité P1 d'abord, Mobbuy en blocs.
@@ -505,6 +514,7 @@ Format exact :
 {"reponse":"...","ops":[
  {"op":"add","task":{"title":"...","date":"AAAA-MM-JJ ou null","start":"HH:MM ou null","dur":30,"pri":2,"cat":"mobbuy","quick":false}},
  {"op":"update","id":"<id existant>","set":{ seulement les champs qui changent parmi title,date,start,dur,pri,cat,status,quick }},
+ {"op":"repeat","task":{"title":"...","start":"HH:MM ou null","dur":30,"pri":2,"cat":"sport","quick":false},"dates":["AAAA-MM-JJ","..."]},
  {"op":"delete","id":"<id existant>"},
  {"op":"goals","week":"AAAA-Wnn","goals":[{"text":"...","done":false}]}
 ]}
@@ -516,9 +526,10 @@ Fiche profil de Belka : """${(S.profile?.text||"(vide)").slice(0,6000)}"""
 
 Consignes de Belka : """${text.slice(0,4000)}"""`;
   let out;
-  {const txt=await callClaude(prompt,1500);const mm=txt.match(/\{[\s\S]*\}/);out=JSON.parse(mm?mm[0]:'{}')}
+  {const txt=await callClaude(prompt,8000);const mm=txt.match(/\{[\s\S]*\}/);try{out=JSON.parse(mm?mm[0]:'{}')}catch(e){throw{code:'parse'}}}
   if(typeof out==='string'){const mm=out.match(/\{[\s\S]*\}/);out=JSON.parse(mm?mm[0]:'{}')}
-  const ops=(Array.isArray(out?.ops)?out.ops:[]).slice(0,40).filter(o=>o&&(
+  const ops=(Array.isArray(out?.ops)?out.ops:[]).slice(0,150).filter(o=>o&&(
+    (o.op==='repeat'&&o.task&&o.task.title&&Array.isArray(o.dates)&&o.dates.length&&o.dates.every(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)))||
     (o.op==='add'&&o.task&&o.task.title)||
     ((o.op==='update')&&S.tasks.has(o.id)&&o.set&&typeof o.set==='object')||
     (o.op==='delete'&&S.tasks.has(o.id))||
@@ -534,7 +545,7 @@ $('#ask').addEventListener('submit',async e=>{e.preventDefault();
   try{if(S.voiceOn&&window.speechSynthesis){speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(''))}}catch(e){}
   S.busy=true;$('#q').blur();openSheet('<h3>Je lis tes consignes…</h3><p class="note">Quelques secondes.</p>');
   try{const r=await ask(text);showProposal(r.reponse,r.ops)}
-  catch(err){const c=err&&err.code;openSheet(`<h3>Pas de réponse</h3><p class="lead">${c==='budget'?'Budget IA de 2 $ atteint ce mois-ci : utilise le mode Rapide.':c==='authentication_error'?'Clé Claude refusée : vérifie-la dans Réglages.':c==='billing_error'||c==='permission_error'?'Compte Claude sans crédit ou limite atteinte (console.anthropic.com).':c==='rate_limit_error'||c==='overloaded_error'?'Claude est occupé, réessaie dans une minute.':'L’assistant n’a pas pu répondre ('+esc(c||err.message||'erreur')+'). Vérifie ta connexion.'}</p><div class="btns"><button class="btn dark" data-act="cancel">Fermer</button></div>`)}
+  catch(err){const c=err&&err.code;openSheet(`<h3>Pas de réponse</h3><p class="lead">${c==='parse'?'Ta demande était très longue et la réponse s’est coupée. Renvoie-la en deux morceaux.':c==='budget'?'Budget IA de 2 $ atteint ce mois-ci : utilise le mode Rapide.':c==='authentication_error'?'Clé Claude refusée : vérifie-la dans Réglages.':c==='billing_error'||c==='permission_error'?'Compte Claude sans crédit ou limite atteinte (console.anthropic.com).':c==='rate_limit_error'||c==='overloaded_error'?'Claude est occupé, réessaie dans une minute.':'L’assistant n’a pas pu répondre ('+esc(c||err.message||'erreur')+'). Vérifie ta connexion.'}</p><div class="btns"><button class="btn dark" data-act="cancel">Fermer</button></div>`)}
   finally{S.busy=false}});
 const q=$('#q');q.addEventListener('input',()=>{q.style.height='auto';q.style.height=Math.min(q.scrollHeight,150)+'px'});
 q.addEventListener('paste',()=>setTimeout(()=>{if(q.value.trim()&&!S.busy){q.dispatchEvent(new Event('input'));$('#ask').requestSubmit()}},150));
