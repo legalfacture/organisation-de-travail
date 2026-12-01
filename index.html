@@ -78,6 +78,11 @@ h2 small{font-size:14px;color:var(--mute);font-weight:600}
 .cal .ev b{font-size:13px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cal .ev span{font-size:11px;opacity:.8;white-space:nowrap}
 .cal .ev.one{justify-content:center;padding:2px 8px}.cal .ev.one b span{font-weight:600;opacity:.8}
+.cal .ev{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.cal .ev.drag-src{opacity:.25}
+.drag-ghost{position:fixed;z-index:60;pointer-events:none;transform:scale(1.04);box-shadow:0 12px 30px rgb(0 0 0/.5)!important;outline:2px solid var(--c)}
+.drag-ghost em{position:absolute;right:6px;top:4px;font-style:normal;font-size:12px;font-weight:900;background:var(--ink);color:#0b0b14;border-radius:8px;padding:1px 6px}
+.cal.drop{outline:2px dashed var(--blue);outline-offset:-2px}
 .cal .ev.done{opacity:.45}.cal .ev.done b{text-decoration:line-through}
 .cal .now-line{position:absolute;left:44px;right:0;border-top:2px solid var(--pink);z-index:3}
 .cal .now-line::before{content:"";position:absolute;left:-5px;top:-5px;width:8px;height:8px;border-radius:50%;background:var(--pink)}
@@ -367,7 +372,7 @@ function dayGrid(a,isToday){
     const hg=Math.max(y(x.e)-y(x.s)-2,22),tm=`${x.t.start}–${fromM(x.e%1440)}`;
     return `<button class="ev ${esc(x.t.status)}${hg<46?' one':''}" data-act="edit" data-id="${esc(x.t.id)}" style="--c:${c};top:${y(x.s)+5}px;height:${hg}px;left:calc(${L}px + ${w} * ${x.col});width:calc(${w} - 4px)">${hg<46?`<b>${esc(x.t.title)}<span> · ${esc(tm)}</span></b>`:`<b>${esc(x.t.title)}</b><span>${esc(tm)} · ${esc(fDur(x.t.dur||30))}</span>`}</button>`}).join('');
   const n=nowM(),nl=isToday&&n>=lo&&n<=hi?`<div class="now-line" style="top:${y(n)+4}px"></div>`:'';
-  return `<div class="cal" style="height:${H}px">${hrs}${blocks}${nl}</div>`}
+  return `<div class="cal" data-date="${esc(ev[0]?ev[0].t.date||'':'')}" data-lo="${lo}" style="height:${H}px">${hrs}${blocks}${nl}</div>`}
 const timeline=(a,curId)=>a.map(t=>`<div class="tl ${esc(t.status)} ${t.id===curId?'cur':''}"><div class="tl-time"><b>${esc(t.start)}</b><span>${esc(fromM(toM(t.start)+(t.dur||30)))}</span></div>${itemHtml(t)}</div>`).join('');
 
 function vToday(){
@@ -543,7 +548,7 @@ function editor(t,nodate){
   <label>Domaine<select name="cat">${Object.keys(CATS).map(k=>`<option value="${k}" ${x.cat===k?'selected':''}>${esc(CATS[k][0])}</option>`).join('')}</select></label>
   <label>État<select name="status">${Object.keys(STAT).map(k=>`<option value="${k}" ${x.status===k?'selected':''}>${esc(STAT[k])}</option>`).join('')}</select></label>
   <label class="full chkl"><input type="checkbox" name="quick" ${x.quick?'checked':''}> Tâche rapide (pendant Claude Code)</label>
-  <input type="hidden" name="id" value="${esc(t?t.id:'')}"></form>
+  <input type="hidden" name="tid" value="${esc(t?t.id:'')}"></form>
   ${t&&/^claude\s*:/i.test(t.title)?`<div class="btns"><a class="btn dark" style="text-decoration:none;flex:1" target="_blank" rel="noopener" href="https://claude.ai/new?q=${encodeURIComponent('Tâche de mon planning Organisation de travail : '+t.title.replace(/^claude\s*:\s*/i,'')+(t.date?' (prévue le '+fDay(t.date)+')':'')+'. Fais-la, puis dis-moi quand c’est fait.')}">Donner à Claude</a></div>`:''}
   <div class="btns">${t?`<button type="button" class="btn" data-act="tomorrow" data-id="${esc(t.id)}">Demain</button><button type="button" class="btn warn" data-act="del" data-id="${esc(t.id)}">Supprimer</button>`:''}</div>
   <div class="btns"><button type="button" class="btn" data-act="cancel">Annuler</button><button class="btn dark" form="ed">Enregistrer</button></div>`)}
@@ -748,16 +753,43 @@ document.addEventListener('click',async e=>{
 });
 $('#sheet').addEventListener('click',e=>{if(e.target.id==='sheet')closeSheet()});
 document.addEventListener('submit',async e=>{
-  if(e.target.id==='ed'){e.preventDefault();const f=new FormData(e.target),o=Object.fromEntries(f);
+  const fid=e.target.getAttribute&&e.target.getAttribute('id');
+  if(fid==='ed'){e.preventDefault();const f=new FormData(e.target),o=Object.fromEntries(f);
     const set={title:o.title,date:o.date||null,start:o.start||null,dur:+o.dur,pri:+o.pri,cat:o.cat,status:o.status,quick:f.get('quick')==='on'};
-    closeSheet();await applyOps(o.id?[{op:'update',id:o.id,set}]:[{op:'add',task:set}]);toast('Enregistré')}
-  if(e.target.id==='iv'){e.preventDefault();const o=Object.fromEntries(new FormData(e.target));planInterv(o.title.trim()||'Intervention élec',o.date||today(),o.start,(+o.dur||120)+(+o.trip||0))}});
+    closeSheet();const n=await applyOps(o.tid?[{op:'update',id:o.tid,set}]:[{op:'add',task:set}]);toast(n?'Enregistré':'Rien n’a été enregistré, réessaie')}
+  if(fid==='iv'){e.preventDefault();const o=Object.fromEntries(new FormData(e.target));planInterv(o.title.trim()||'Intervention élec',o.date||today(),o.start,(+o.dur||120)+(+o.trip||0))}});
 $('#main').addEventListener('change',async e=>{
   const g=e.target.dataset.goal,gd=e.target.dataset.goalDone;if(g==null&&gd==null)return;
   const wk=$('#wk-key').value,cur=(S.weeks.get('w_'+wk)?.goals||[]).map(x=>({...x}));while(cur.length<3)cur.push({text:'',done:false});
   if(g!=null)cur[+g].text=e.target.value.trim();else cur[+gd].done=e.target.checked;
   await applyOps([{op:'goals',week:wk,goals:cur}])});
 $('#main').addEventListener('focusout',()=>setTimeout(()=>{if(S.dirty)render()},50));
+
+/* ---------- Glisser une tâche au doigt (appui long) ---------- */
+(()=>{let P=null,swallow=false;
+  const calAt=(x,y)=>{for(const c of document.querySelectorAll('#main .cal[data-date]')){const r=c.getBoundingClientRect();if(y>=r.top&&y<=r.bottom&&x>=r.left&&x<=r.right)return c}return null};
+  const target=()=>{const g=P.ghost.getBoundingClientRect(),cal=calAt(P.x,g.top+4);if(!cal||!cal.dataset.date)return null;
+    const r=cal.getBoundingClientRect(),m=+cal.dataset.lo+(g.top-r.top-4)/PXH*60;let s=Math.round(m/15)*15;s=Math.max(0,Math.min(s,1440-(P.t.dur||30)));return{cal,date:cal.dataset.date,start:fromM(s)}};
+  const start=()=>{const el=P.el,r=el.getBoundingClientRect();P.dy=P.y-r.top;
+    const g=el.cloneNode(true);g.classList.add('drag-ghost');g.style.left=r.left+'px';g.style.top=r.top+'px';g.style.width=r.width+'px';g.style.height=r.height+'px';g.insertAdjacentHTML('beforeend','<em></em>');document.body.appendChild(g);
+    P.ghost=g;el.classList.add('drag-src');P.on=true;try{navigator.vibrate&&navigator.vibrate(15)}catch(e){}move()};
+  const move=()=>{P.ghost.style.top=(P.y-P.dy)+'px';const tg=target();document.querySelectorAll('.cal.drop').forEach(c=>c!==tg?.cal&&c.classList.remove('drop'));
+    if(tg){tg.cal.classList.add('drop');P.ghost.querySelector('em').textContent=(tg.date!==P.t.date?fDay(tg.date)+' ':'')+tg.start}else P.ghost.querySelector('em').textContent='—';
+    const vh=innerHeight;P.scroll=P.y<90?-12:P.y>vh-170?12:0};
+  const tick=()=>{if(!P||!P.on)return;if(P.scroll){scrollBy(0,P.scroll);move()}requestAnimationFrame(tick)};
+  const end=async ok=>{if(!P)return;clearTimeout(P.timer);const p=P;P=null;if(!p.on)return;swallow=true;setTimeout(()=>swallow=false,400);
+    const tg=ok?(P=p,target()):null;P=null;p.ghost.remove();p.el.classList.remove('drag-src');document.querySelectorAll('.cal.drop').forEach(c=>c.classList.remove('drop'));
+    if(!tg||(tg.date===p.t.date&&tg.start===p.t.start))return;
+    const n=await applyOps([{op:'update',id:p.t.id,set:{date:tg.date,start:tg.start}}]);toast(n?`${p.t.title} → ${tg.date!==p.t.date?fDay(tg.date)+' ':''}${tg.start}`:'Déplacement non enregistré')};
+  document.addEventListener('pointerdown',e=>{const el=e.target.closest('#main .cal .ev');if(!el||P||(e.pointerType==='mouse'&&e.button!==0))return;const t=S.tasks.get(el.dataset.id);if(!t)return;
+    P={el,t,x:e.clientX,y:e.clientY,x0:e.clientX,y0:e.clientY,on:false};P.timer=setTimeout(()=>{if(P&&!P.on){start();requestAnimationFrame(tick)}},e.pointerType==='mouse'?250:380)});
+  document.addEventListener('pointermove',e=>{if(!P)return;P.x=e.clientX;P.y=e.clientY;if(!P.on){if(Math.hypot(P.x-P.x0,P.y-P.y0)>8){clearTimeout(P.timer);P=null}return}move()});
+  document.addEventListener('touchmove',e=>{if(P&&P.on)e.preventDefault()},{passive:false});
+  document.addEventListener('pointerup',()=>end(true));
+  document.addEventListener('pointercancel',()=>end(P&&P.on));
+  document.addEventListener('contextmenu',e=>{if(e.target.closest('#main .cal .ev'))e.preventDefault()});
+  document.addEventListener('click',e=>{if(swallow&&e.target.closest('.cal')){e.stopPropagation();e.preventDefault();swallow=false}},true);
+})();
 
 /* ---------- Navigation ---------- */
 const route=()=>{const h=location.hash.slice(1);S.view=TITLES[h]?h:'aujourdhui';window.scrollTo(0,0);render()};
