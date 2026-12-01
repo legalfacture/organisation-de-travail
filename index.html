@@ -91,6 +91,24 @@ h2 small{font-size:14px;color:var(--mute);font-weight:600}
 .done .chk{background:var(--c);}
 .done .tt{text-decoration:line-through;color:var(--mute)}
 .done .item{opacity:.7}
+.missed .chk{background:rgb(255 70 90/.25);color:#ff5a6e;font-weight:900}
+.missed .tt{color:var(--mute)}
+.cal .ev.missed{opacity:.4;border-style:dashed}
+.bil{display:flex;flex-direction:column;gap:10px;margin:12px 0}
+.bil-r{background:var(--card);border-radius:16px;padding:10px 12px;box-shadow:var(--shadow);border-left:4px solid var(--c)}
+.bil-r .t{display:flex;justify-content:space-between;gap:8px;font-weight:700}
+.bil-r .t small{color:var(--mute);font-weight:600;white-space:nowrap}
+.bil-b{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.bil-b button{min-height:44px;border-radius:12px;border:0;background:var(--card2);color:var(--ink);font-weight:800;font-size:15px}
+.bil-b button.on.ok{background:#3dffb0;color:#0b0b14}.bil-b button.on.ko{background:#ff5a6e;color:#0b0b14}
+.why{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.why button{border:0;border-radius:999px;padding:6px 10px;font-size:13px;font-weight:700;background:var(--card2);color:var(--mute)}
+.why button.on{background:var(--ink);color:#0b0b14}
+.sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.sum div{background:var(--card);border-radius:14px;padding:10px;text-align:center;box-shadow:var(--shadow)}
+.sum b{display:block;font-size:24px}.sum span{font-size:12px;color:var(--mute);font-weight:700}
+.bars.two div{grid-template-columns:7.2em minmax(0,1fr) 6.6em}
+.bars.two i{position:relative;background:var(--card2)!important}.bars.two i u{position:absolute;inset:0 auto 0 0;border-radius:6px;text-decoration:none}
 .body{flex:1;text-align:left;background:none;border:0;padding:6px 0;min-height:48px;display:flex;flex-direction:column;justify-content:center;gap:3px}
 .tt{font-weight:700;font-size:17px;line-height:1.25;overflow-wrap:anywhere}
 .meta{display:flex;gap:6px;flex-wrap:wrap}
@@ -210,7 +228,9 @@ textarea.dump{width:100%;min-height:200px;font-size:13px;border-radius:12px;bord
 <script>
 {
 const CATS={mobbuy:['Mobbuy','#22e4ff'],elec:['MET Power Elec','#ffb13d'],sport:['Sport','#3dffb0'],admin:['Admin','#b18cff'],courses:['Courses','#ff2e93'],perso:['Perso','#ff7ab8'],repos:['Repos','#9a8ab0']};
-const STAT={todo:'À faire',doing:'En cours',done:'Fait',later:'Reporté'};
+const STAT={todo:'À faire',doing:'En cours',done:'Fait',missed:'Pas fait',later:'Reporté'};
+const WHY=['Imprévu','Pas eu le temps','Fatigue','Autre priorité'];
+const closed=t=>t.status==='done'||t.status==='missed';
 const TITLES={aujourdhui:'Aujourd’hui',semaine:'Ma semaine','a-planifier':'À planifier',reglages:'Réglages'};
 const DAY_START='08:00',DAY_END='22:30',LAUNCH='2026-12-31';
 const S={hist:(()=>{try{return JSON.parse(localStorage.getItem('odt-hist')||'[]')}catch(e){return []}})(),voiceOn:(()=>{try{return localStorage.getItem('odt-voice')!=='0'}catch(e){return true}})(),profile:null,cache:new Map(),session:null,sb:null,db:null,uid:null,col:null,tasks:new Map(),weeks:new Map(),diagDoc:null,loaded:false,lastSync:null,err:null,sample:null,dict:null,dl:null,desk:null,deskState:null,view:'aujourdhui',weekRef:null,pending:null,busy:false,dirty:false,diag:{}};
@@ -250,6 +270,7 @@ const clean=(t,base={})=>{const o={...base};
   if(t.status!=null)o.status=STAT[t.status]?t.status:'todo';
   if(t.quick!=null)o.quick=!!t.quick;
   if(t.note!=null)o.note=String(t.note).slice(0,500);
+  if(t.why!=null)o.why=String(t.why).slice(0,60);
   return o};
 const newTask=t=>clean({dur:30,pri:2,cat:'perso',status:'todo',quick:false,date:null,start:null,...t},{kind:'task',created:Date.now()});
 const isLate=t=>t.start&&(toM(t.start)+(t.dur||30)>toM(DAY_END)||toM(t.start)<toM(DAY_START));
@@ -316,7 +337,7 @@ function paceBanner(timed,n){
   return ''}
 function recale(from,delay){
   const t0=today();let cur=null;const ops=[];
-  for(const t of dayTasks(t0).filter(t=>t.start&&!t.quick&&t.status!=='done'&&toM(t.start)>=from).sort(byStart)){
+  for(const t of dayTasks(t0).filter(t=>t.start&&!t.quick&&!closed(t)&&toM(t.start)>=from).sort(byStart)){
     let s=Math.max(toM(t.start)+delay,cur??0);
     if(s+t.dur>toM(DAY_END)){ops.push({op:'update',id:t.id,set:{date:addD(t0,1),start:null}});continue}
     ops.push({op:'update',id:t.id,set:{start:fromM(s)}});cur=s+t.dur}
@@ -330,8 +351,8 @@ function itemHtml(t){
   if(t.pri===1)m.push('<span class="chip p1">P1</span>');
   if(t.status==='doing'||t.status==='later')m.push(`<span class="chip">${esc(STAT[t.status])}</span>`);
   if(t.quick)m.push('<span class="chip">rapide</span>');
-  if(isLate(t)&&t.status!=='done')m.push('<span class="chip late">après 22 h 30</span>');
-  return `<div class="item" style="--c:${c[1]}"><button class="chk" data-act="cycle" data-id="${esc(t.id)}" aria-label="État : ${esc(STAT[t.status]||'')}, toucher pour changer">${t.status==='done'?'✓':''}</button><button class="body" data-act="edit" data-id="${esc(t.id)}"><span class="tt">${esc(t.title)}</span><span class="meta">${m.join('')}</span></button></div>`}
+  if(isLate(t)&&!closed(t))m.push('<span class="chip late">après 22 h 30</span>');
+  return `<div class="item" style="--c:${c[1]}"><button class="chk" data-act="cycle" data-id="${esc(t.id)}" aria-label="État : ${esc(STAT[t.status]||'')}, toucher pour changer">${t.status==='done'?'✓':t.status==='missed'?'✗':''}</button><button class="body" data-act="edit" data-id="${esc(t.id)}"><span class="tt">${esc(t.title)}</span><span class="meta">${m.join('')}</span></button></div>`}
 const card=t=>`<div class="${esc(t.status)}">${itemHtml(t)}</div>`;
 const list=(a,empty)=>a.length?`<div class="list">${a.map(card).join('')}</div>`:`<p class="empty">${empty}</p>`;
 const PXH=64,H0=7,H1=24;
@@ -352,22 +373,22 @@ const timeline=(a,curId)=>a.map(t=>`<div class="tl ${esc(t.status)} ${t.id===cur
 function vToday(){
   const t0=today(),all=dayTasks(t0),n=nowM();
   const timed=all.filter(t=>t.start&&!t.quick).sort(byStart),untimed=all.filter(t=>!t.start&&!t.quick).sort(byStart);
-  const quick=[...S.tasks.values()].filter(t=>t.quick&&(t.date===t0||(!t.date&&t.status!=='done'))).sort(byStart);
-  const open=timed.filter(t=>t.status!=='done');
+  const quick=[...S.tasks.values()].filter(t=>t.quick&&(t.date===t0||(!t.date&&!closed(t)))).sort(byStart);
+  const open=timed.filter(t=>!closed(t));
   const cur=open.find(t=>toM(t.start)<=n&&n<toM(t.start)+t.dur),nxt=open.find(t=>toM(t.start)>n);
   const shown=cur||nxt,done=all.filter(t=>t.status==='done').length;
   const mob=all.filter(t=>t.cat==='mobbuy').reduce((s,t)=>s+(t.dur||0),0);
-  const late=all.filter(t=>isLate(t)&&t.status!=='done');
+  const late=all.filter(t=>isLate(t)&&!closed(t));
   let sub='',prog='';
   if(cur){const st=toM(cur.start),p=Math.min(100,Math.max(0,(n-st)/cur.dur*100));sub=`Encore ${fDur(Math.max(1,st+cur.dur-n))}`;prog=`<div class="prog"><i style="width:${p.toFixed(0)}%"></i></div>`}
   else if(nxt){const d=toM(nxt.start)-n;sub=`Dans ${fDur(d)}`}
-  const todo=all.filter(t=>t.status!=='done'),untodo=untimed.filter(t=>t.status!=='done');
+  const todo=all.filter(t=>!closed(t)),untodo=untimed.filter(t=>!closed(t));
   let label,title,subtxt='';
   if(cur){label='En ce moment';title=cur.title;subtxt=`${sub} · jusqu’à ${fromM(toM(cur.start)+cur.dur)}`}
   else if(nxt){label='Prochaine tâche';title=nxt.title;subtxt=`à ${nxt.start} · ${sub}`}
   else if(!all.length){label='Aujourd’hui';title='Rien de prévu';subtxt='Dicte ta journée en bas de l’écran.'}
   else if(!todo.length){label='Aujourd’hui';title='Journée bouclée, tout est fait';subtxt=n>=toM(DAY_END)?'Coucher 23 h.':'Profite, ou avance sur demain.'}
-  else if(n>=toM(DAY_END)){label='Fin de journée';title='Il est temps de décrocher';subtxt=`${todo.length} tâche(s) pas faites : dis « reporte à demain ».`}
+  else if(n>=toM(DAY_END)){label='Fin de journée';title='Il est temps de décrocher';subtxt=`${todo.length} tâche(s) pas cochées : fais ton bilan (bouton plus bas).`}
   else{label='Plus rien d’autre à heure fixe';title=untodo[0]?untodo[0].title:'Tâches à finir';subtxt=untodo.length?`Il te reste ${untodo.length} tâche(s) sans heure : fais celle-ci maintenant, ou dis « cale-les ».`:''}
   const nowCard=`<section class="now ${cur?'live':''}"><div class="now-top"><span class="pill"><i></i>${esc(label)}</span><span class="now-time">${done}/${all.length} faites</span></div>
   <strong>${esc(title)}</strong>${subtxt?`<span class="sub">${esc(subtxt)}</span>`:''}${prog}</section>`;
@@ -375,6 +396,7 @@ function vToday(){
   <h2>Ma journée <small>${timed.length?timed.length+' créneau'+(timed.length>1?'x':''):'rien de calé'} · Mobbuy ${esc(fDur(mob))}</small></h2>${dayGrid(timed,true)}
   ${untimed.length?`<h2>Sans horaire <small>${untimed.length}</small></h2>${list(untimed,'')}`:''}
   <div class="acts"><button class="btn dark" data-act="new">${ico('plus')}Tâche</button><button class="btn elec" data-act="interv">${ico('bolt')}Intervention élec</button></div>
+  ${all.length?`<button class="btn" style="width:100%;margin-top:10px" data-act="bilan" data-d="${t0}">✓✗ Bilan de la journée <small style="color:var(--mute)">${all.filter(closed).length}/${all.length} coché(s)</small></button>`:''}
   ${quick.length?`<h2>Pendant Claude Code <small>≤ 10 min</small></h2>${list(quick,'')}`:''}
   <div class="sleep ${late.length?'bad':''}">${ico('moon')}<span>${late.length?`${late.length} tâche(s) après 22 h 30 : protège ton sommeil (coucher 23 h).`:'Coucher 23 h · réveil 8 h. Rien de prévu après 22 h 30.'}</span></div>`}
 
@@ -389,12 +411,13 @@ function vWeek(){
   ${S.mcp?(()=>{const [cs,ct]=calCount(days[0],days[6]);return `<button class="btn cal" data-act="cal" data-from="${days[0]}" data-to="${days[6]}">${ico('week')}<span>Envoyer la semaine dans Google Agenda</span><small>${cs}/${ct}</small></button>`})():''}
   <h2>Objectifs</h2><div class="box">${goals.map((g,i)=>`<div class="goal"><input type="checkbox" data-goal-done="${i}" ${g.done?'checked':''} aria-label="Objectif ${i+1} atteint"><input type="text" data-goal="${i}" value="${esc(g.text)}" placeholder="Objectif ${i+1}"></div>`).join('')}</div>
   <input type="hidden" id="wk-key" value="${esc(wk)}">
+  ${weekReview(days)}
   <h2>Temps prévu</h2>${bars?`<div class="box bars">${bars}</div>`:'<p class="empty">Rien de planifié cette semaine.</p>'}
-  ${days.map(d=>{const a=dayTasks(d).sort(byStart);return `<div class="day ${d===today()?'is-today':''}"><div class="day-h"><b>${esc(fLong(d))}</b><span>${a.filter(t=>t.status==='done').length}/${a.length}</span></div>${a.some(t=>t.start)?dayGrid(a.filter(t=>t.start),d===today()):''}${a.some(t=>!t.start)?list(a.filter(t=>!t.start),''):(a.length?'':'<p class="empty">Rien de prévu.</p>')}</div>`}).join('')}`}
+  ${days.map(d=>{const a=dayTasks(d).sort(byStart);return `<div class="day ${d===today()?'is-today':''}"><div class="day-h"><b>${esc(fLong(d))}</b><span>${a.filter(t=>t.status==='done').length}/${a.length}${a.length&&d<=today()?` <button class="chip" style="border:0" data-act="bilan" data-d="${d}">Bilan</button>`:''}</span></div>${a.some(t=>t.start)?dayGrid(a.filter(t=>t.start),d===today()):''}${a.some(t=>!t.start)?list(a.filter(t=>!t.start),''):(a.length?'':'<p class="empty">Rien de prévu.</p>')}</div>`}).join('')}`}
 
 function vInbox(){
-  const a=[...S.tasks.values()].filter(t=>t.status!=='done'&&(!t.date||t.status==='later')).sort((x,y)=>(x.pri||2)-(y.pri||2));
-  const old=[...S.tasks.values()].filter(t=>t.status!=='done'&&t.date&&t.date<today()&&t.status!=='later').sort(byStart);
+  const a=[...S.tasks.values()].filter(t=>!closed(t)&&(!t.date||t.status==='later')).sort((x,y)=>(x.pri||2)-(y.pri||2));
+  const old=[...S.tasks.values()].filter(t=>!closed(t)&&t.date&&t.date<today()&&t.status!=='later').sort(byStart);
   return `<div class="acts" style="grid-template-columns:1fr"><button class="btn dark" data-act="new" data-nodate="1">${ico('plus')}Tâche sans date</button></div>
   <h2>En attente <small>${a.length}</small></h2>${list(a,'Rien en attente.')}
   ${old.length?`<h2>En retard <small>${old.length}</small></h2>${list(old,'')}<div class="acts" style="grid-template-columns:1fr"><button class="btn" data-act="catchup">Tout remettre à aujourd’hui</button></div>`:''}`}
@@ -451,8 +474,32 @@ function render(){
   m.innerHTML=S.view==='semaine'?vWeek():S.view==='a-planifier'?vInbox():S.view==='reglages'?vSettings():vToday()}
 
 /* ---------- Feuille ---------- */
+function bilanHtml(d){
+  const a=dayTasks(d).filter(t=>t.status!=='later').sort(byStart);
+  const ok=a.filter(t=>t.status==='done').length,ko=a.filter(t=>t.status==='missed').length,rest=a.length-ok-ko;
+  const rows=a.map(t=>`<div class="bil-r" style="--c:${catC(t)}"><div class="t"><span>${esc(t.title)}</span><small>${t.start?esc(t.start)+' · ':''}${esc(fDur(t.dur||30))}</small></div>
+  <div class="bil-b"><button class="ok ${t.status==='done'?'on':''}" data-act="bil" data-s="done" data-id="${esc(t.id)}">✓ Fait</button><button class="ko ${t.status==='missed'?'on':''}" data-act="bil" data-s="missed" data-id="${esc(t.id)}">✗ Pas fait</button></div>
+  ${t.status==='missed'?`<div class="why">${WHY.map(w=>`<button class="${t.why===w?'on':''}" data-act="why" data-w="${esc(w)}" data-id="${esc(t.id)}">${esc(w)}</button>`).join('')}</div>`:''}</div>`).join('');
+  return `<h3>Bilan · ${esc(fLong(d))}</h3><p class="note">Coche ce que tu as fait et ce que tu n’as pas pu faire.</p>
+  <div class="sum"><div><b>${ok}</b><span>faites</span></div><div><b>${ko}</b><span>pas faites</span></div><div><b>${rest}</b><span>à cocher</span></div></div>
+  ${a.length?`<div class="bil">${rows}</div>`:'<p class="empty">Rien de prévu ce jour-là.</p>'}
+  <div class="btns">${ko?`<button class="btn" data-act="bil-tmr" data-d="${esc(d)}">Remettre les pas faites à demain</button>`:''}<button class="btn dark" data-act="bil-close">Terminé</button></div>`}
+const openBilan=d=>{S.bilanDate=d;openSheet(bilanHtml(d))};
+function weekReview(days){
+  const a=[...S.tasks.values()].filter(t=>t.date>=days[0]&&t.date<=days[6]&&t.status!=='later');
+  const past=a.filter(t=>t.date<=today());
+  const ok=past.filter(t=>t.status==='done'),ko=past.filter(t=>t.status==='missed'),rest=past.filter(t=>!closed(t));
+  if(!past.length)return '';
+  const plan={},done={};past.forEach(t=>{plan[t.cat]=(plan[t.cat]||0)+(t.dur||0);if(t.status==='done')done[t.cat]=(done[t.cat]||0)+(t.dur||0)});
+  const bars=Object.keys(CATS).filter(k=>plan[k]).map(k=>`<div><span>${esc(CATS[k][0])}</span><i><u style="width:${((done[k]||0)/plan[k]*100).toFixed(0)}%;background:${CATS[k][1]}"></u></i><b>${esc(fDur(done[k]||0))} / ${esc(fDur(plan[k]))}</b></div>`).join('');
+  const pct=Math.round(ok.length/past.length*100),why={};ko.forEach(t=>{const w=t.why||'Sans raison';why[w]=(why[w]||0)+1});
+  return `<h2>Bilan de la semaine <small>${pct} % fait</small></h2>
+  <div class="sum"><div><b>${ok.length}</b><span>faites</span></div><div><b>${ko.length}</b><span>pas faites</span></div><div><b>${rest.length}</b><span>pas cochées</span></div></div>
+  <div class="box bars two">${bars}</div>
+  ${ko.length?`<h2>Pas faites <small>${Object.entries(why).map(([w,n])=>esc(w)+' ×'+n).join(' · ')}</small></h2><div class="box">${ko.sort(byStart).map(t=>`<p style="margin:8px 0">✗ ${esc(t.title)} <small style="color:var(--mute)">· ${esc(fDay(t.date))}${t.why?' · '+esc(t.why):''}</small></p>`).join('')}</div>`:''}
+  ${rest.length?`<p class="note">${rest.length} tâche(s) des jours passés ne sont pas cochées : touche un jour ci-dessous → « Bilan ».</p>`:''}`}
 const openSheet=h=>{$('#panel').innerHTML=h;$('#sheet').classList.add('open')};
-const closeSheet=()=>{$('#sheet').classList.remove('open');S.pending=null};
+const closeSheet=()=>{$('#sheet').classList.remove('open');S.pending=null;S.bilanDate=null};
 
 function describe(op){
   if(op.op==='add'){const t=op.task;return `<span class="tag add">Ajouter</span> ${esc(t.title)} — ${t.date?esc(fDay(t.date)):'sans date'}${t.start?' '+esc(t.start):''} · ${esc(fDur(+t.dur||30))}${CATS[t.cat]?' · '+esc(CATS[t.cat][0]):''}${t.quick?' · rapide':''}${isLate(clean(t,{dur:30}))?' <span class="tag del">(après 22 h 30)</span>':''}`}
@@ -474,7 +521,7 @@ function overlaps(ops){
   const m=new Map();for(const t of S.tasks.values())m.set(t.id,{...t});
   let k=0;for(const o of ops.flatMap(o=>o.op==='repeat'?(o.dates||[]).map(d=>({op:'add',task:{...o.task,date:d}})):[o])){
     if(o.op==='add')m.set('new'+(k++),clean({dur:30,status:'todo',...o.task},{}));else if(o.op==='update'&&m.has(o.id))m.set(o.id,clean(o.set,m.get(o.id)));else if(o.op==='delete')m.delete(o.id)}
-  const byDay={};for(const t of m.values())if(t.date&&t.start&&t.status!=='done'&&t.status!=='later')(byDay[t.date]=byDay[t.date]||[]).push(t);
+  const byDay={};for(const t of m.values())if(t.date&&t.start&&!closed(t)&&t.status!=='later')(byDay[t.date]=byDay[t.date]||[]).push(t);
   const out=[];for(const d of Object.keys(byDay).sort()){const a=byDay[d].sort((x,y)=>toM(x.start)-toM(y.start));
     for(let i=1;i<a.length;i++){const p=a[i-1];if(toM(a[i].start)<toM(p.start)+(p.dur||30))out.push(`${fDay(d)} : « ${p.title} » (${p.start}, ${fDur(p.dur||30)}) chevauche « ${a[i].title} » (${a[i].start})`)}}
   return out}
@@ -513,7 +560,7 @@ function interv(){
 function planInterv(title,date,start,dur){
   const ops=[{op:'add',task:{title,date,start,dur,pri:1,cat:'elec'}}];
   const s0=toM(start);let cur=s0+dur,moved=0,tom=0;
-  for(const t of dayTasks(date).filter(t=>t.status!=='done'&&t.start&&!t.quick).sort(byStart)){
+  for(const t of dayTasks(date).filter(t=>!closed(t)&&t.start&&!t.quick).sort(byStart)){
     const ts=toM(t.start);if(ts+t.dur<=s0||ts>=cur)continue;
     if(cur+t.dur>toM(DAY_END)){ops.push({op:'update',id:t.id,set:{date:addD(date,1),start:null}});tom++}
     else{ops.push({op:'update',id:t.id,set:{start:fromM(cur)}});cur+=t.dur;moved++}}
@@ -522,7 +569,7 @@ function planInterv(title,date,start,dur){
 /* ---------- Assistant ---------- */
 async function ask(text,convo){
   const t0=today(),wk=isoWeek(t0),nwk=isoWeek(addD(t0,7));
-  const ctx=[...S.tasks.values()].filter(t=>!t.date||(t.date>=addD(t0,-3)&&t.date<=addD(t0,28))).filter(t=>t.status!=='done'||t.date===t0)
+  const ctx=[...S.tasks.values()].filter(t=>!t.date||(t.date>=addD(t0,-3)&&t.date<=addD(t0,28))).filter(t=>!closed(t)||t.date===t0)
     .map(t=>({id:t.id,title:t.title,date:t.date,start:t.start,dur:t.dur,pri:t.pri,cat:t.cat,status:t.status,quick:!!t.quick}));
   const goals={[wk]:S.weeks.get('w_'+wk)?.goals||[],[nwk]:S.weeks.get('w_'+nwk)?.goals||[]};
   const prompt=`Tu es l'assistant de planning personnel de Belka (français). Tu transformes ses consignes dictées en opérations sur son planning. Réponds UNIQUEMENT par un objet JSON valide, sans texte autour.
@@ -548,7 +595,7 @@ Règles :
 - Une même dictée contient souvent plusieurs consignes : traite-les TOUTES.
 - Tâches répétées sur plusieurs jours (salle tous les matins, repas chaque jour, bloc Mobbuy toute la semaine) : UNE seule op "repeat" par tâche, avec la liste des dates. Jamais une op par jour.
 - Travail que Belka confie à Claude (« c'est une tâche pour Claude », simulation de commande, recherche, préparation d'un devis…) : ajoute une tâche normale dont le titre commence par « Claude : », pour qu'il la donne à Claude dans une conversation.
-- Modifier, déplacer, décaler, terminer, commencer, reporter une tâche existante : op "update" avec son id (ne la recrée pas). "c'est fait" → status "done". "je commence" → "doing". "reporte sans date" → date null, start null, status "later".
+- Modifier, déplacer, décaler, terminer, commencer, reporter une tâche existante : op "update" avec son id (ne la recrée pas). "c'est fait" → status "done". « j'ai pas pu », « pas fait », « j'ai eu un imprévu » → status "missed" (garde la tâche, ne la supprime pas ; mets la raison courte dans le champ why si elle est dite, ex. "Imprévu"). "je commence" → "doing". "reporte sans date" → date null, start null, status "later".
 - Supprimer seulement si Belka le dit clairement : op "delete".
 - N'invente aucune tâche non demandée. Exception : s'il demande d'organiser / planifier sa journée ou sa semaine, attribue des horaires (update start/date) aux tâches existantes, sans chevauchement, priorité P1 d'abord, Mobbuy en blocs.
 - Objectifs de semaine : op "goals" avec la semaine ISO et la liste complète (3 conseillés) ; reprends les anciens s'il en ajoute un.
@@ -562,7 +609,7 @@ Règles :
 Format exact :
 {"reponse":"...","ops":[
  {"op":"add","task":{"title":"...","date":"AAAA-MM-JJ ou null","start":"HH:MM ou null","dur":30,"pri":2,"cat":"mobbuy","quick":false}},
- {"op":"update","id":"<id existant>","set":{ seulement les champs qui changent parmi title,date,start,dur,pri,cat,status,quick }},
+ {"op":"update","id":"<id existant>","set":{ seulement les champs qui changent parmi title,date,start,dur,pri,cat,status,why,quick }},
  {"op":"repeat","task":{"title":"...","start":"HH:MM ou null","dur":30,"pri":2,"cat":"sport","quick":false},"dates":["AAAA-MM-JJ","..."]},
  {"op":"delete","id":"<id existant>"},
  {"op":"goals","week":"AAAA-Wnn","goals":[{"text":"...","done":false}]}
@@ -671,14 +718,19 @@ document.addEventListener('click',async e=>{
   if(a==='recale')return recale(+b.dataset.from,+b.dataset.delay);
   if(a==='advance'){const s=r5(nowM());return applyOps([{op:'update',id,set:{start:fromM(s),status:'doing'}}]).then(()=>toast('C’est parti'))}
   if(a==='ok'){const ops=S.pending||[];S.convo=null;S.correcting=false;closeSheet();const n=await applyOps(ops);toast(n+' changement(s) enregistré(s)');$('#q').value='';q.style.height='';return}
-  if(a==='cycle'){const t=S.tasks.get(id);if(!t)return;const nx={todo:'doing',doing:'done',done:'todo',later:'doing'}[t.status]||'done';await applyOps([{op:'update',id,set:{status:nx}}]);return}
+  if(a==='cycle'){const t=S.tasks.get(id);if(!t)return;const nx={todo:'doing',doing:'done',done:'todo',missed:'todo',later:'doing'}[t.status]||'done';await applyOps([{op:'update',id,set:{status:nx}}]);return}
+  if(a==='bilan')return openBilan(b.dataset.d||today());
+  if(a==='bil-close')return closeSheet();
+  if(a==='bil'){const t=S.tasks.get(id);if(!t)return;const s=t.status===b.dataset.s?'todo':b.dataset.s;await applyOps([{op:'update',id,set:{status:s}}]);if(S.bilanDate)openSheet(bilanHtml(S.bilanDate));return}
+  if(a==='why'){const t=S.tasks.get(id);if(!t)return;await applyOps([{op:'update',id,set:{why:t.why===b.dataset.w?'':b.dataset.w}}]);if(S.bilanDate)openSheet(bilanHtml(S.bilanDate));return}
+  if(a==='bil-tmr'){const d=b.dataset.d,nd=addD(d,1);const ops=dayTasks(d).filter(t=>t.status==='missed').map(t=>({op:'add',task:{title:t.title,date:nd,start:null,dur:t.dur,pri:t.pri,cat:t.cat}}));S.bilanDate=null;return showProposal(`Je remets ${ops.length} tâche(s) pas faite(s) à ${fLong(nd)}, sans horaire (dis « cale-les » pour les placer). Elles restent notées « pas faites » ce jour-là pour le bilan.`,ops)}
   if(a==='edit')return editor(S.tasks.get(id));
   if(a==='new')return editor(null,b.dataset.nodate);
   if(a==='interv')return interv();
   if(a==='tomorrow'){closeSheet();const t=S.tasks.get(id);await applyOps([{op:'update',id,set:{date:addD(t&&t.date&&t.date>today()?t.date:today(),1),status:'todo'}}]);return toast('Déplacée au lendemain')}
   if(a==='del'){if(b.dataset.sure){closeSheet();await applyOps([{op:'delete',id}]);return toast('Tâche supprimée')}b.dataset.sure='1';b.textContent='Confirmer la suppression';return}
   if(a==='wk'){S.weekRef=addD(S.weekRef||today(),+b.dataset.d);return render()}
-  if(a==='catchup'){const ops=[...S.tasks.values()].filter(t=>t.status!=='done'&&t.date&&t.date<today()&&t.status!=='later').map(t=>({op:'update',id:t.id,set:{date:today(),start:null}}));return showProposal('Je remets ces tâches en retard à aujourd’hui, sans horaire.',ops)}
+  if(a==='catchup'){const ops=[...S.tasks.values()].filter(t=>!closed(t)&&t.date&&t.date<today()&&t.status!=='later').map(t=>({op:'update',id:t.id,set:{date:today(),start:null}}));return showProposal('Je remets ces tâches en retard à aujourd’hui, sans horaire.',ops)}
   if(a==='t-write'){try{await S.col.doc('diag').set({kind:'diag',at:Date.now(),from:/iPhone|iPad/.test(navigator.userAgent)?'iPhone':/Mac/.test(navigator.userAgent)?'Mac':'autre appareil'});S.diag.write=true}catch(err){S.diag.write=false}return render()}
   if(a==='t-ask'){S.diag.ask=null;try{const r=await callClaude('Réponds seulement par le mot OK.',5);S.diag.ask=/ok/i.test(r||'')}catch(err){S.diag.ask=false;S.diag.askErr=err.code||err.message}return render()}
   if(a==='copy-feed'){const u=`https://${SB_URL.replace('https://','')}/functions/v1/agenda-ics?t=${S.feed}`;try{await navigator.clipboard.writeText(u);toast('Lien copié : ne le partage avec personne')}catch(e){toast('Copie impossible ici')}return}
